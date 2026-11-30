@@ -20,10 +20,12 @@ struct VirtualMachineAdapter: ToolAdapter {
         let claude = ctx.url("Library/Application Support/Claude")
         for bundle in ctx.children(of: claude.appendingPathComponent("vm_bundles")) ?? []
         where bundle.pathExtension == "bundle" && ctx.isDirectory(bundle) {
+            // The Claude app is open almost all the time; only a running VM uses the
+            // image. The VM runs in Apple's Virtualization service process.
             add(bundle, root: claude, title: "Claude 데스크톱 가상머신", ruleID: "vm.claude",
                 reason: "Claude 데스크톱이 작업 공간(Cowork 등)에 쓰는 가상머신 이미지 — 다시 쓰면 앱이 다시 내려받음",
-                impact: "휴지통으로 이동합니다. 문제가 생기면 휴지통에서 되돌릴 수 있습니다.",
-                guards: [.app("com.anthropic.claudefordesktop", "Claude")], ctx: ctx, into: &report)
+                impact: "Cowork 같은 작업 공간을 다음에 열 때 Claude가 이미지를 다시 내려받습니다(수 GB).",
+                guards: [Self.virtualizationService, .pathInUse(bundle.path, "Claude 가상머신")], ctx: ctx, into: &report)
         }
 
         // UTM (sandboxed): one .utm bundle per machine.
@@ -60,16 +62,26 @@ struct VirtualMachineAdapter: ToolAdapter {
 
     private var userDataImpact: String { "휴지통으로 이동합니다. 휴지통을 비우기 전까지 되돌릴 수 있습니다." }
 
+    /// Apple's Virtualization framework runs each VM in this service process.
+    static let virtualizationService = ProcessGuard.process("com.apple.Virtualization.VirtualMachine", "가상머신")
+
     private func add(_ url: URL, root: URL, title: String, ruleID: String, reason: String, impact: String,
                      guards: [ProcessGuard], ctx: ScanContext, into report: inout ToolReport) {
+        // The Claude image is downloaded again by its app, so it is removed for
+        // real instead of filling the Trash; machines people built go to the Trash.
+        let regenerable = ruleID == "vm.claude"
         let spec = CandidateSpec(
             id: "vm:\(url.path)", title: title, category: .virtualMachine, ruleID: ruleID,
-            risk: .manual, riskReason: reason, impact: impact, regenerable: ruleID == "vm.claude", guards: guards,
-            preferredMethod: .trash, allowsPermanentRemoval: false, minimumSize: Self.minimumSize)
+            risk: regenerable ? .review : .manual, riskReason: reason, impact: impact, regenerable: regenerable,
+            guards: guards,
+            preferredMethod: regenerable ? .permanent : .trash, allowsPermanentRemoval: regenerable,
+            minimumSize: Self.minimumSize)
         guard var c = ctx.makeCandidate(at: url, root: root, spec: spec) else { return }
         if c.risk != .blocked, !c.runningGuards.isEmpty {
             c.risk = .blocked
-            c.riskReason = "\(c.runningGuards.joined(separator: ", ")) 실행 중 — 앱을 종료한 뒤 다시 스캔하세요"
+            c.riskReason = regenerable
+                ? "가상머신이 실행 중 — Claude에서 Cowork 작업을 닫거나 Claude를 종료한 뒤 다시 스캔하세요"
+                : "\(c.runningGuards.joined(separator: ", ")) 실행 중 — 앱을 종료한 뒤 다시 스캔하세요"
         }
         if let last = c.size.newestModification, c.risk != .blocked {
             c.riskReason += " · 마지막 사용 \(GeneralCleanupScanner.idleText(ctx.scannedAt.timeIntervalSince(last)))"

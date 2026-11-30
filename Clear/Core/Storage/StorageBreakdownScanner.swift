@@ -43,7 +43,7 @@ struct StorageBreakdownScanner: Sendable {
             Category(id: "developer", title: "개발자 데이터", symbol: "hammer",
                      paths: [h + "/Library/Developer", h + "/.gradle", h + "/.npm", h + "/Library/pnpm", h + "/.android", h + "/.expo",
                              h + "/Library/Android", h + "/.rustup", h + "/.cargo", h + "/.nvm", h + "/.cocoapods", h + "/.m2",
-                             h + "/.pub-cache", h + "/.bun", h + "/.yarn"]),
+                             h + "/.pub-cache", h + "/.bun", h + "/.yarn"] + Self.developerAssets(in: Self.assetsRoot)),
             Category(id: "caches", title: "캐시", symbol: "square.stack.3d.up", paths: [h + "/Library/Caches"]),
             Category(id: "ai", title: "AI 도구·모델", symbol: "sparkles",
                      paths: [h + "/.ollama", h + "/.lmstudio", h + "/.cache/huggingface", h + "/.claude", h + "/.codex",
@@ -84,8 +84,20 @@ struct StorageBreakdownScanner: Sendable {
         list.append(Category(id: "home-other", title: "기타 홈 폴더", symbol: "folder",
                              paths: rest(of: h, skipping: ["Library"]), browseRoot: h))
         list.append(Category(id: "system", title: "시스템 데이터", symbol: "gearshape.2",
-                             paths: ["/private/var", "/opt", "/usr/local", "/Users/Shared"], excludesSharedClones: true))
+                             paths: ["/private/var", "/opt", "/usr/local", "/Users/Shared"] + rest(of: Self.assetsRoot, skipping: []),
+                             excludesSharedClones: true))
         return list
+    }
+
+    /// System downloads (simulator runtimes, documentation, Siri and Apple
+    /// Intelligence models, fonts) live here on the data volume.
+    static let assetsRoot = "/System/Library/AssetsV2"
+
+    /// Downloaded simulator runtimes and Xcode documentation count as developer data.
+    static func developerAssets(in root: String) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? [])
+            .filter { $0.hasSuffix("SimulatorRuntime") || $0.hasSuffix("AppleDeveloperDocumentation") }
+            .sorted().map { root + "/" + $0 }
     }
 
     func scan(categories: [Category], volume: VolumeInfo, progress: @escaping @Sendable (ScanProgress) -> Void) async -> StorageBreakdown {

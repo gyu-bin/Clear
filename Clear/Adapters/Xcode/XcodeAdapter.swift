@@ -52,7 +52,9 @@ struct XcodeAdapter: ToolAdapter {
                     impact: "다음 빌드가 처음부터 다시 빌드되어 오래 걸립니다. 인덱스도 다시 만들어집니다.",
                     regenerable: true, guards: guards, minimumSize: 1024 * 1024)
                 if name == "ModuleCache.noindex" { spec.riskReason = "Clang/Swift 모듈 캐시 — 자동 재생성" }
-                if let c = ctx.makeCandidate(at: folder, root: devRoot, spec: spec) { report.candidates.append(c) }
+                if let c = ctx.makeCandidate(at: folder, root: devRoot, spec: spec) {
+                    report.candidates.append(Self.allowingWhileXcodeOpen(c, ctx: ctx))
+                }
             }
         } else if ctx.exists(derived) {
             report.notes.append("DerivedData 폴더에 접근할 수 없습니다.")
@@ -110,12 +112,177 @@ struct XcodeAdapter: ToolAdapter {
             report.locations.append(loc)
         }
         scanOldArchives(ctx, devRoot: devRoot, into: &report)
-        await scanSimulators(ctx, into: &report)
+        let devices = await scanSimulators(ctx, into: &report)
+        await scanRuntimes(ctx, devices: devices, into: &report)
+        scanClaudeSimulatorBuilds(ctx, into: &report)
         report.locations.append(contentsOf: report.candidates.compactMap { c in
             c.path.map { ToolLocation(path: $0, title: c.title, role: .build, size: c.size, isProtected: false, note: nil) }
         })
         return report
     }
+
+    // MARK: DerivedData while Xcode is open
+
+    /// Xcode stays open all day, so "Xcode 실행 중" would hold back every
+    /// DerivedData folder. A folder Xcode has not written for this long belongs to
+    /// a project that is not being built or indexed now.
+    static let idleWhileXcodeOpen: TimeInterval = 3600
+
+    /// Only a running build blocks an idle folder; the Xcode app itself blocks
+    /// only folders it touched recently. Idle ones are offered for review, not
+    /// picked by default.
+    static func allowingWhileXcodeOpen(_ candidate: CleanupCandidate, ctx: ScanContext) -> CleanupCandidate {
+        var c = candidate
+        guard c.risk != .blocked, c.runningGuards.contains("Xcode") else { return c }
+        guard let newest = c.size.newestModification,
+              ctx.scannedAt.timeIntervalSince(newest) >= idleWhileXcodeOpen else {
+            c.riskReason += " · Xcode에서 지금 쓰는 프로젝트 — Xcode를 끄면 정리할 수 있음"
+            return c
+        }
+        c.guards = c.guards.filter { $0.kind != .bundleID }
+        c.runningGuards = ctx.processes.runningGuards(c.guards)
+        if c.runningGuards.isEmpty {
+            c.risk = .review
+            c.riskReason += " · Xcode가 켜져 있지만 \(GeneralCleanupScanner.idleText(ctx.scannedAt.timeIntervalSince(newest))) 이후 안 씀"
+        }
+        return c
+    }
+
+    // MARK: Simulator runtimes
+
+    struct SimRuntime: Decodable {
+        let identifier: String
+        let version: String?
+        let build: String?
+        let runtimeIdentifier: String?
+        let platformIdentifier: String?
+        let sizeBytes: Int64?
+        let deletable: Bool?
+        let lastUsedAt: String?
+        let state: String?
+    }
+
+    static let runtimeMinimumSize: Int64 = 500 * 1024 * 1024
+
+    /// "com.apple.CoreSimulator.SimRuntime.iOS-26-2" → ("iOS", "26.2")
+    static func runtimeParts(_ runtimeIdentifier: String) -> (platform: String, version: String) {
+        let last = runtimeIdentifier.split(separator: ".").last.map(String.init) ?? runtimeIdentifier
+        let parts = last.split(separator: "-")
+        guard let platform = parts.first else { return (last, "") }
+        return (String(platform), parts.dropFirst().joined(separator: "."))
+    }
+
+    static func runtimeName(_ runtimeIdentifier: String) -> String {
+        let p = runtimeParts(runtimeIdentifier)
+        return p.version.isEmpty ? p.platform : "\(p.platform) \(p.version)"
+    }
+
+    /// Downloaded simulator runtimes (each several GB, kept by the system under
+    /// /System/Library/AssetsV2). Removed only with Apple's own
+    /// `xcrun simctl runtime delete`; Xcode can download them again.
+    static func runtimeCandidates(json: String, devices: [String: [SimDevice]], now: Date,
+                                  running: [String]) -> [CleanupCandidate] {
+        guard let list = try? JSONDecoder().decode([String: SimRuntime].self, from: Data(json.utf8)) else { return [] }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plainISO = ISO8601DateFormatter()
+        func date(_ s: String?) -> Date? { s.flatMap { iso.date(from: $0) ?? plainISO.date(from: $0) } }
+        func versionKey(_ v: String) -> [Int] { v.split(separator: ".").map { Int($0) ?? 0 } }
+
+        let runtimes = list.values.filter {
+            $0.identifier.wholeMatch(of: udidPattern) != nil && $0.runtimeIdentifier != nil
+        }
+        var result: [CleanupCandidate] = []
+        for runtime in runtimes {
+            guard runtime.deletable != false, let rid = runtime.runtimeIdentifier,
+                  let size = runtime.sizeBytes, size >= runtimeMinimumSize else { continue }
+            let parts = runtimeParts(rid)
+            let version = runtime.version ?? parts.version
+            let name = "\(parts.platform) \(version)"
+            let newer = runtimes.compactMap { other -> String? in
+                guard other.identifier != runtime.identifier, let orid = other.runtimeIdentifier,
+                      runtimeParts(orid).platform == parts.platform else { return nil }
+                let v = other.version ?? runtimeParts(orid).version
+                return versionKey(v).lexicographicallyPrecedes(versionKey(version)) ? nil : v
+            }.max { versionKey($0).lexicographicallyPrecedes(versionKey($1)) }
+            let deviceList = devices[rid] ?? []
+            let booted = deviceList.filter { $0.state == "Booted" }.count
+            let lastUsed = date(runtime.lastUsedAt)
+
+            var reason: String
+            let risk: RiskLevel
+            if booted > 0 {
+                risk = .blocked
+                reason = "이 런타임의 시뮬레이터 \(booted)개가 켜져 있음 — 시뮬레이터를 끈 뒤 다시 스캔하세요"
+            } else if let newer {
+                risk = .review
+                reason = "더 새로운 \(parts.platform) \(newer) 런타임이 있음"
+            } else {
+                risk = .manual
+                reason = "하나뿐인 \(parts.platform) 런타임 — 지우면 다시 내려받기 전까지 \(parts.platform) 시뮬레이터를 쓸 수 없음"
+            }
+            if risk != .blocked {
+                if !deviceList.isEmpty { reason += " · 시뮬레이터 \(deviceList.count)개" }
+                if let lastUsed { reason += " · 마지막 사용 \(GeneralCleanupScanner.idleText(now.timeIntervalSince(lastUsed)))" }
+            }
+            result.append(CleanupCandidate(
+                id: "simruntime:\(runtime.identifier)", title: "\(name) 시뮬레이터 런타임",
+                subtitle: "xcrun simctl runtime delete \(runtime.identifier)", category: .simulator,
+                ruleID: "dev.xcode.simRuntime", risk: risk, riskReason: reason,
+                impact: "다시 쓰려면 Xcode 설정 > Components에서 다시 내려받아야 합니다(수 GB)."
+                    + (deviceList.isEmpty ? "" : " 이 런타임으로 만든 시뮬레이터 \(deviceList.count)개는 '사용할 수 없음'이 됩니다."),
+                regenerable: true,
+                size: SizeInfo(logical: size, allocated: size, fileCount: 1, newestModification: lastUsed),
+                lastModified: lastUsed,
+                target: .command(TrustedCommand(tool: .xcrun, arguments: ["simctl", "runtime", "delete", runtime.identifier])),
+                guards: runtimeGuards, preferredMethod: .permanent, allowsPermanentRemoval: true,
+                warning: risk == .manual ? "\(parts.platform) 시뮬레이터를 다시 쓰려면 런타임을 다시 내려받아야 합니다." : nil,
+                runningGuards: running))
+        }
+        return result.sorted { $0.estimatedBytes > $1.estimatedBytes }
+    }
+
+    static let runtimeGuards: [ProcessGuard] = DeveloperGuards.simulator + [.process("xcodebuild")]
+
+    private func scanRuntimes(_ ctx: ScanContext, devices: [String: [SimDevice]], into report: inout ToolReport) async {
+        ctx.progress(ScanProgress(phase: "시뮬레이터 런타임 확인 중"))
+        guard let result = try? await ctx.commandRunner.run(.xcrun, ["simctl", "runtime", "list", "-j"], timeout: 30),
+              result.succeeded else {
+            report.notes.append("시뮬레이터 런타임 목록을 가져오지 못했습니다(xcrun simctl runtime list).")
+            return
+        }
+        report.candidates.append(contentsOf: Self.runtimeCandidates(
+            json: result.stdout, devices: devices, now: ctx.scannedAt,
+            running: ctx.processes.runningGuards(Self.runtimeGuards)))
+    }
+
+    // MARK: Claude simulator builds
+
+    /// The Claude app's iOS simulator tool builds into its own DerivedData, one
+    /// folder per project. Rebuilt on the next run.
+    private func scanClaudeSimulatorBuilds(_ ctx: ScanContext, into report: inout ToolReport) {
+        let claude = ctx.url("Library/Application Support/Claude")
+        let builds = claude.appendingPathComponent("simulator-builds")
+        for folder in ctx.children(of: builds) ?? [] where ctx.isDirectory(folder) && !folder.lastPathComponent.hasPrefix(".") {
+            let derived = folder.appendingPathComponent("DerivedData")
+            let project = Self.workspacePath(in: derived).map { ($0 as NSString).lastPathComponent }
+            let spec = CandidateSpec(
+                title: "Claude 시뮬레이터 빌드" + (project.map { " · \(($0 as NSString).deletingPathExtension)" } ?? ""),
+                subtitle: project.map { "원본: \($0)" }, category: .xcode, ruleID: "dev.xcode.claudeSimBuild",
+                risk: .safe, riskReason: "Claude가 iOS 시뮬레이터로 앱을 실행할 때 만든 빌드 — 다음 실행 때 다시 빌드",
+                impact: "다음 시뮬레이터 실행이 처음부터 다시 빌드되어 오래 걸립니다.",
+                regenerable: true, guards: Self.buildGuards + [.pathInUse(folder.path)], minimumSize: 50 * 1024 * 1024)
+            guard var c = ctx.makeCandidate(at: folder, root: claude, spec: spec) else { continue }
+            if let newest = c.size.newestModification, c.risk != .blocked {
+                let idle = ctx.scannedAt.timeIntervalSince(newest)
+                if idle < Self.idleWhileXcodeOpen { c.risk = .review }
+                c.riskReason += " · 마지막 빌드 \(GeneralCleanupScanner.idleText(idle))"
+            }
+            report.candidates.append(c)
+        }
+    }
+
+    static let buildGuards: [ProcessGuard] = DeveloperGuards.xcode.filter { $0.kind != .bundleID }
 
     // MARK: Archives
 
@@ -186,12 +353,14 @@ struct XcodeAdapter: ToolAdapter {
 
     static var udidPattern: Regex<Substring> { /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/ }
 
-    private func scanSimulators(_ ctx: ScanContext, into report: inout ToolReport) async {
+    /// Returns the device list by runtime, for the runtime scan.
+    @discardableResult
+    private func scanSimulators(_ ctx: ScanContext, into report: inout ToolReport) async -> [String: [SimDevice]] {
         ctx.progress(ScanProgress(phase: "시뮬레이터 목록 확인 중"))
         guard let result = try? await ctx.commandRunner.run(.xcrun, ["simctl", "list", "devices", "--json"], timeout: 30),
               result.succeeded, let list = try? JSONDecoder().decode(SimList.self, from: Data(result.stdout.utf8)) else {
             report.notes.append("시뮬레이터 목록을 가져오지 못했습니다(xcrun simctl).")
-            return
+            return [:]
         }
         var unavailableBytes: Int64 = 0
         var unavailableCount = 0
@@ -246,6 +415,7 @@ struct XcodeAdapter: ToolAdapter {
                                   role: .simulator, protected: true, note: "simctl 명령으로만 제거합니다.") {
             report.locations.append(loc)
         }
+        return list.devices
     }
 }
 

@@ -65,7 +65,7 @@ struct EmulatorTests {
         #expect(FileManager.default.fileExists(atPath: avdDir.path))
     }
 
-    @Test("Virtual machines are manual, go to the Trash, and are blocked while their app runs")
+    @Test("Machines people built are manual, go to the Trash, and are blocked while their app runs")
     func virtualMachines() async throws {
         let temp = try TempDirectory()
         let env = try FakeEnvironment(temp)
@@ -73,15 +73,17 @@ struct EmulatorTests {
         try temp.file("home/Parallels/Windows.pvm/disk.hdd", size: 110 * 1024 * 1024)
 
         let report = await VirtualMachineAdapter().scan(env.context())
-        let claude = try #require(report.candidates.first { $0.ruleID == "vm.claude" })
-        #expect(claude.risk == .manual)
-        #expect(!claude.allowsPermanentRemoval)
-        #expect(report.candidates.first { $0.ruleID == "vm.parallels" }?.title == "Parallels · Windows")
+        let parallels = try #require(report.candidates.first { $0.ruleID == "vm.parallels" })
+        #expect(parallels.title == "Parallels · Windows")
+        #expect(parallels.risk == .manual)
+        #expect(!parallels.allowsPermanentRemoval)
+        // The Claude image is downloaded again by its app (see RuntimeAndBuildTests).
+        #expect(report.candidates.first { $0.ruleID == "vm.claude" }?.regenerable == true)
 
         var processes = ProcessSnapshot()
-        processes.bundleIdentifiers = ["com.anthropic.claudefordesktop"]
+        processes.bundleIdentifiers = ["com.parallels.desktop.console"]
         let running = await VirtualMachineAdapter().scan(env.context(processes: processes))
-        #expect(running.candidates.first { $0.ruleID == "vm.claude" }?.risk == .blocked)
+        #expect(running.candidates.first { $0.ruleID == "vm.parallels" }?.risk == .blocked)
     }
 }
 
