@@ -68,17 +68,23 @@ enum AIToolAdapters {
                   reason: "작업 중 임시 파일", impact: "실행 중이 아니면 영향 없음."),
             .init(relativePath: ".cache/codex-runtimes", title: "런타임 다운로드", category: .aiCache, risk: .review,
                   reason: "다시 내려받을 수 있는 런타임", impact: "다음 실행 시 다시 내려받습니다."),
+            .init(relativePath: ".codex/generated_images", title: "Codex가 만든 이미지", category: .aiCache, risk: .manual,
+                  reason: "작업 중에 만든 이미지 — 쓸 이미지는 먼저 옮겨 두세요", impact: "휴지통으로 이동합니다.",
+                  regenerable: false, minimumSize: 50 * 1024 * 1024),
+            .init(relativePath: ".codex/visualizations", title: "Codex가 만든 시각화", category: .aiCache, risk: .manual,
+                  reason: "작업 중에 만든 차트·화면 — 쓸 것은 먼저 옮겨 두세요", impact: "휴지통으로 이동합니다.",
+                  regenerable: false, minimumSize: 50 * 1024 * 1024),
         ],
         protectedItems: [
             .init(relativePath: ".codex/sessions", title: "세션 기록", role: .history),
             .init(relativePath: ".codex/auth.json", title: "인증 정보", role: .credentials),
             .init(relativePath: ".codex/config.toml", title: "설정", role: .settings),
             .init(relativePath: ".codex/worktrees", title: "작업 트리", role: .data),
-            .init(relativePath: ".codex/generated_images", title: "생성 이미지", role: .data),
             .init(relativePath: ".codex/attachments", title: "첨부 파일", role: .data),
             .init(relativePath: ".codex/skills", title: "스킬", role: .settings),
         ],
-        notes: ["세션, 인증, 메모리 데이터베이스(*.sqlite), 작업 트리는 보호됩니다."])
+        notes: ["세션, 인증, 메모리 데이터베이스(*.sqlite)는 보호됩니다. 작업 트리는 2주 넘게 안 쓴 것만 제안합니다."],
+        extra: { ctx, report in await CodexWorktrees.scan(ctx, into: &report) })
 
     static let cursor = DirectoryToolAdapter(
         id: "cursor", name: "Cursor", symbol: "cursorarrow.rays", kind: .ai,
@@ -278,6 +284,54 @@ enum LocalModelDirectories {
             regenerable: false, guards: guards, preferredMethod: .trash, allowsPermanentRemoval: false,
             toleratesContentChanges: true, minimumSize: 10 * 1024 * 1024)
         if let c = ctx.makeCandidate(at: url, root: URL(fileURLWithPath: root), spec: spec) {
+            report.candidates.append(c)
+        }
+    }
+}
+
+
+/// Work trees Codex made for tasks (`~/.codex/worktrees/<task>/<repo>`). Offered
+/// once idle for two weeks; Git tells how much would be lost.
+enum CodexWorktrees {
+    static let idleAge: TimeInterval = 14 * 86_400
+
+    static func scan(_ ctx: ScanContext, into report: inout ToolReport) async {
+        let codex = ctx.url(".codex")
+        for task in ctx.children(of: codex.appendingPathComponent("worktrees")) ?? [] where ctx.isDirectory(task) {
+            let repos = (ctx.children(of: task) ?? []).filter { FileManager.default.fileExists(atPath: $0.path + "/.git") }
+            let spec = CandidateSpec(
+                id: "codex-worktree:\(task.path)",
+                title: "Codex 작업 트리 · \(task.lastPathComponent)" + (repos.first.map { " (\($0.lastPathComponent))" } ?? ""),
+                category: .aiCache, ruleID: "ai.codex.worktree", risk: .manual,
+                riskReason: "Codex가 작업용으로 만든 저장소 사본",
+                impact: "휴지통으로 이동합니다. 원래 저장소에서 `git worktree prune`을 하면 목록에서도 정리됩니다.",
+                regenerable: false, guards: [.pathInUse(PathUtilities.canonicalPath(task.path) ?? task.path)],
+                preferredMethod: .trash, allowsPermanentRemoval: false, minimumSize: 50 * 1024 * 1024)
+            guard var c = ctx.makeCandidate(at: task, root: codex, spec: spec), c.size.allocated >= spec.minimumSize,
+                  let last = c.size.newestModification, ctx.scannedAt.timeIntervalSince(last) >= idleAge else { continue }
+            var changes = 0
+            var unpushed = 0
+            for repo in repos {
+                if let status = try? await ctx.commandRunner.run(.git, ["-C", repo.path, "status", "--porcelain"], timeout: 30),
+                   status.succeeded {
+                    changes += status.stdout.split(separator: "\n").count
+                }
+                if let ahead = try? await ctx.commandRunner.run(.git, ["-C", repo.path, "rev-list", "--count", "HEAD", "--not", "--remotes"], timeout: 30),
+                   ahead.succeeded {
+                    unpushed += Int(ahead.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+                }
+            }
+            if c.risk != .blocked {
+                if !c.runningGuards.isEmpty {
+                    c.risk = .blocked
+                    c.riskReason = "실행 중인 프로세스가 이 폴더를 쓰고 있음"
+                } else {
+                    c.riskReason = changes == 0 && unpushed == 0
+                        ? "커밋 안 한 변경·올리지 않은 커밋 없음"
+                        : "커밋 안 한 변경 \(changes)개 · 올리지 않은 커밋 \(unpushed)개 — 필요하면 먼저 정리하세요"
+                    c.riskReason += " · 마지막 사용 \(GeneralCleanupScanner.idleText(ctx.scannedAt.timeIntervalSince(last)))"
+                }
+            }
             report.candidates.append(c)
         }
     }

@@ -85,7 +85,8 @@ struct SafetyPolicy: Sendable {
             (p(".composer"), "Composer 폴더 자체"), (p("Library/iTunes"), "iTunes 폴더 자체"),
             (p("Library/Android/sdk/ndk"), "Android NDK 폴더 자체"),
             (p("Library/Android/sdk/system-images"), "Android 시스템 이미지 폴더 자체"),
-            (p(".android/avd"), "Android 에뮬레이터 폴더 자체"), (p("Parallels"), "Parallels 폴더 자체"),
+            (p(".android/avd"), "Android 에뮬레이터 폴더 자체"),
+            (p("Library/Developer/Xcode/Archives"), "Xcode Archives 폴더 자체"), (p(".codex/worktrees"), "Codex 작업 트리 폴더 자체"), (p("Parallels"), "Parallels 폴더 자체"),
             (p("VirtualBox VMs"), "VirtualBox 폴더 자체"), (p(".aside"), "Aside 데이터 폴더"),
         ]
         let subtrees: [(String, String)] = [
@@ -110,7 +111,7 @@ struct SafetyPolicy: Sendable {
             (p(".claude/backups"), "Claude Code 설정 백업"), (p(".claude/state"), "Claude Code 상태"),
             (p(".claude/session-env"), "Claude Code 세션 환경"), (p(".claude.json"), "Claude Code 설정"),
             (p(".codex/sessions"), "Codex 세션"), (p(".codex/auth.json"), "Codex 인증"),
-            (p(".codex/config.toml"), "Codex 설정"), (p(".codex/worktrees"), "Codex 작업 트리"),
+            (p(".codex/config.toml"), "Codex 설정"),
             (p(".codex/memories"), "Codex 메모리"), (p(".codex/skills"), "Codex 스킬"),
             (p(".codex/plugins"), "Codex 플러그인"), (p(".codex/agents"), "Codex 에이전트 설정"),
             (p(".codex/automations"), "Codex 자동화"),
@@ -126,7 +127,6 @@ struct SafetyPolicy: Sendable {
             (p("Library/Application Support/Code/User"), "VS Code 사용자 설정"),
             (p("Library/Application Support/Claude/claude-code-sessions"), "Claude 세션"),
             (p("Library/Application Support/Claude/local-agent-mode-sessions"), "Claude 세션"),
-            (p("Library/Developer/Xcode/Archives"), "Xcode Archives — 배포/디버깅에 필요"),
             (p("Library/Developer/Xcode/UserData/CodeSnippets"), "Xcode 코드 스니펫"),
             (p("Library/Developer/Xcode/UserData/FontAndColorThemes"), "Xcode 테마"),
             (p("Library/Developer/Xcode/UserData/KeyBindings"), "Xcode 단축키"),

@@ -67,6 +67,29 @@ struct GradleAdapter: ToolAdapter {
                                      guards: guards, minimumSize: 10 * 1024 * 1024)
             if let c = ctx.makeCandidate(at: folder, root: gradle, spec: spec) { report.candidates.append(c) }
         }
+        // Transform caches of versions still in use: rebuilt on that version's next build.
+        for version in versionsInUse.sorted() {
+            let transforms = caches.appendingPathComponent(version).appendingPathComponent("transforms")
+            let spec = CandidateSpec(title: "Gradle \(version) 변환 캐시", category: .gradle, ruleID: "dev.gradle.transforms",
+                                     risk: .review, riskReason: "빌드 중간 결과 캐시 — 다음 빌드 때 다시 만들어짐",
+                                     impact: "이 Gradle 버전으로 하는 다음 빌드가 처음부터 오래 걸립니다.",
+                                     regenerable: true, guards: guards, minimumSize: 100 * 1024 * 1024)
+            if var c = ctx.makeCandidate(at: transforms, root: gradle, spec: spec) {
+                if let last = c.size.newestModification, c.risk != .blocked {
+                    c.riskReason += " · 마지막 사용 \(GeneralCleanupScanner.idleText(ctx.scannedAt.timeIntervalSince(last)))"
+                }
+                report.candidates.append(c)
+            }
+        }
+        // Downloaded libraries: fetched again from the network on the next build.
+        let modulesSpec = CandidateSpec(title: "Gradle 내려받은 라이브러리", category: .gradle, ruleID: "dev.gradle.modules",
+                                        risk: .manual, riskReason: "프로젝트들이 쓰는 라이브러리 — 다음 빌드 때 인터넷에서 다시 내려받음",
+                                        impact: "다음 안드로이드 빌드가 라이브러리를 모두 다시 받느라 오래 걸립니다.",
+                                        regenerable: true, guards: guards, minimumSize: 100 * 1024 * 1024)
+        if let c = ctx.makeCandidate(at: caches.appendingPathComponent("modules-2"), root: gradle, spec: modulesSpec) {
+            report.candidates.append(c)
+        }
+
         let buildCache = caches.appendingPathComponent("build-cache-1")
         let bcSpec = CandidateSpec(title: "Gradle 로컬 빌드 캐시", category: .gradle, ruleID: "dev.gradle.buildCache",
                                    risk: .review, riskReason: "빌드 결과 재사용 캐시 — 다음 빌드가 느려짐",

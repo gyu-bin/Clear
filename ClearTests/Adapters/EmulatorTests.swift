@@ -180,3 +180,58 @@ struct AgentLeftoverTests {
         #expect(report.candidates.contains { !$0.isAgentLeftover })
     }
 }
+
+@Suite("Finer developer cleanup: Gradle transforms, old archives, Codex work trees")
+struct FinerDeveloperTests {
+    private func archive(_ temp: TempDirectory, day: String, build: Int, date: Date) throws {
+        let rel = "home/Library/Developer/Xcode/Archives/\(day)/App-1.0-\(build).xcarchive"
+        try temp.file(rel + "/Products/app.bin", size: 2 * 1024 * 1024)
+        let plist: [String: Any] = ["Name": "App", "CreationDate": date,
+                                    "ApplicationProperties": ["CFBundleIdentifier": "com.example.app",
+                                                              "CFBundleShortVersionString": "1.0",
+                                                              "CFBundleVersion": "\(build)"]]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try temp.file(rel + "/Info.plist", data: data)
+    }
+
+    @Test("Per app the newest three archives stay; older ones are manual and go to the Trash")
+    func archives() async throws {
+        let temp = try TempDirectory()
+        let env = try FakeEnvironment(temp)
+        for build in 1...5 { try archive(temp, day: "2026-11-0\(build)", build: build, date: .daysAgo(Double(10 - build))) }
+        let report = await XcodeAdapter().scan(env.context())
+        let old = report.candidates.filter { $0.ruleID == "dev.xcode.archive" }
+        #expect(old.count == 2)
+        #expect(Set(old.compactMap { $0.path.map { ($0 as NSString).lastPathComponent } }) == ["App-1.0-1.xcarchive", "App-1.0-2.xcarchive"])
+        #expect(old.allSatisfy { $0.risk == .manual && !$0.allowsPermanentRemoval })
+    }
+
+    @Test("Transform caches of Gradle versions in use are offered; downloaded libraries need a manual pick")
+    func gradle() async throws {
+        let temp = try TempDirectory()
+        let env = try FakeEnvironment(temp)
+        try temp.file("home/.gradle/wrapper/dists/gradle-9.4.1-bin/abc/gradle.zip", size: 11 * 1024 * 1024)
+        try temp.file("home/.gradle/caches/9.4.1/transforms/x.bin", size: 110 * 1024 * 1024)
+        try temp.file("home/.gradle/caches/modules-2/files-2.1/lib.jar", size: 110 * 1024 * 1024)
+        let report = await GradleAdapter().scan(env.context())
+        #expect(report.candidates.first { $0.ruleID == "dev.gradle.transforms" }?.risk == .review)
+        #expect(report.candidates.first { $0.ruleID == "dev.gradle.modules" }?.risk == .manual)
+    }
+
+    @Test("Codex work trees idle for two weeks are offered by hand; recent ones are not")
+    func codexWorktrees() async throws {
+        let temp = try TempDirectory()
+        let env = try FakeEnvironment(temp)
+        let old = Date.daysAgo(30)
+        try temp.file("home/.codex/worktrees/old-task/Repo/.git", size: 64, modified: old)
+        try temp.file("home/.codex/worktrees/old-task/Repo/big.bin", size: 60 * 1024 * 1024, modified: old)
+        try temp.file("home/.codex/worktrees/new-task/Repo/big.bin", size: 60 * 1024 * 1024)
+        var report = ToolReport(id: "codex", name: "Codex", symbol: "x", kind: .ai, installed: true)
+        await CodexWorktrees.scan(env.context(), into: &report)
+        let items = report.candidates.filter { $0.ruleID == "ai.codex.worktree" }
+        #expect(items.count == 1)
+        #expect(items.first?.title == "Codex 작업 트리 · old-task (Repo)")
+        #expect(items.first?.risk == .manual)
+        #expect(items.first?.allowsPermanentRemoval == false)
+    }
+}

@@ -106,14 +106,62 @@ struct XcodeAdapter: ToolAdapter {
         }
 
         if let loc = ctx.location(devRoot.appendingPathComponent("Xcode/Archives"), title: "Xcode 아카이브", role: .build,
-                                  protected: true, note: "배포·디버깅에 필요할 수 있어 자동 삭제하지 않습니다. Xcode Organizer에서 관리하세요.") {
+                                  protected: true, note: "앱마다 최근 \(Self.archivesKept)개는 지키고, 그보다 오래된 빌드만 제안합니다.") {
             report.locations.append(loc)
         }
+        scanOldArchives(ctx, devRoot: devRoot, into: &report)
         await scanSimulators(ctx, into: &report)
         report.locations.append(contentsOf: report.candidates.compactMap { c in
             c.path.map { ToolLocation(path: $0, title: c.title, role: .build, size: c.size, isProtected: false, note: nil) }
         })
         return report
+    }
+
+    // MARK: Archives
+
+    static let archivesKept = 3
+
+    struct ArchiveInfo {
+        let url: URL
+        let app: String
+        let version: String
+        let date: Date
+    }
+
+    static func archiveInfo(_ url: URL) -> ArchiveInfo? {
+        let plist = (try? Data(contentsOf: url.appendingPathComponent("Info.plist")))
+            .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+        let props = plist?["ApplicationProperties"] as? [String: Any]
+        let name = (plist?["Name"] as? String) ?? url.deletingPathExtension().lastPathComponent
+        let app = (props?["CFBundleIdentifier"] as? String) ?? name
+        let short = props?["CFBundleShortVersionString"] as? String
+        let build = props?["CFBundleVersion"] as? String
+        let version = [short, build.map { "(\($0))" }].compactMap { $0 }.joined(separator: " ")
+        let date = (plist?["CreationDate"] as? Date)
+            ?? ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date) ?? .distantPast
+        return ArchiveInfo(url: url, app: app, version: version.isEmpty ? name : "\(name) \(version)", date: date)
+    }
+
+    /// Per app, the newest archives stay; older ones are offered to the Trash.
+    private func scanOldArchives(_ ctx: ScanContext, devRoot: URL, into report: inout ToolReport) {
+        let root = devRoot.appendingPathComponent("Xcode/Archives")
+        var archives: [ArchiveInfo] = []
+        for day in ctx.children(of: root) ?? [] where ctx.isDirectory(day) {
+            for archive in ctx.children(of: day) ?? [] where archive.pathExtension == "xcarchive" {
+                if let info = Self.archiveInfo(archive) { archives.append(info) }
+            }
+        }
+        for (_, group) in Dictionary(grouping: archives, by: \.app) {
+            for info in group.sorted(by: { $0.date > $1.date }).dropFirst(Self.archivesKept) {
+                let spec = CandidateSpec(
+                    title: "아카이브 · \(info.version)", category: .xcode, ruleID: "dev.xcode.archive", risk: .manual,
+                    riskReason: "최근 \(Self.archivesKept)개보다 오래된 배포 빌드 — 이 빌드의 크래시를 분석할 일(dSYM)이 있으면 남겨 두세요",
+                    impact: "휴지통으로 이동합니다. Xcode Organizer에서 이 빌드가 사라집니다.",
+                    regenerable: false, guards: [.app("com.apple.dt.Xcode", "Xcode")], preferredMethod: .trash,
+                    allowsPermanentRemoval: false, minimumSize: 1024 * 1024)
+                if let c = ctx.makeCandidate(at: info.url, root: devRoot, spec: spec) { report.candidates.append(c) }
+            }
+        }
     }
 
     static func workspacePath(in derivedFolder: URL) -> String? {
