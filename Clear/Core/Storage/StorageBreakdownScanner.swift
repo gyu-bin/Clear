@@ -29,6 +29,11 @@ struct StorageBreakdownScanner: Sendable {
         /// Mount points of whole APFS volumes measured by their used space instead
         /// of walking files (macOS system, boot data, swap).
         var volumes: [String] = []
+        /// Folder to open in Disk Explorer when the category has many paths.
+        var browseRoot: String?
+        /// Leave out blocks shared with clones elsewhere (browser code-sign copies in
+        /// /private/var/folders would otherwise count tens of GB that use nothing).
+        var excludesSharedClones = false
     }
 
     static func categories(home: URL, personalFolders: [String]) -> [Category] {
@@ -62,11 +67,30 @@ struct StorageBreakdownScanner: Sendable {
         for (folder, title, symbol) in personal where personalFolders.contains(folder) {
             list.append(Category(id: folder.lowercased(), title: title, symbol: symbol, paths: [h + "/" + folder]))
         }
+
+        // Everything else in ~/Library and the home folder, so it does not hide in
+        // "시스템 및 기타" (Mail, Messages, Safari, Spotlight data, tool folders…).
+        let covered = list.flatMap(\.paths)
+        func rest(of dir: String, skipping: Set<String>) -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).compactMap { name in
+                let path = dir + "/" + name
+                guard !skipping.contains(name),
+                      !covered.contains(where: { PathUtilities.isSameOrDescendant($0, of: path) }) else { return nil }
+                return path
+            }.sorted()
+        }
+        list.append(Category(id: "library-other", title: "기타 Library 데이터", symbol: "books.vertical",
+                             paths: rest(of: h + "/Library", skipping: []), browseRoot: h + "/Library"))
+        list.append(Category(id: "home-other", title: "기타 홈 폴더", symbol: "folder",
+                             paths: rest(of: h, skipping: ["Library"]), browseRoot: h))
+        list.append(Category(id: "system", title: "시스템 데이터", symbol: "gearshape.2",
+                             paths: ["/private/var", "/opt", "/usr/local", "/Users/Shared"], excludesSharedClones: true))
         return list
     }
 
     func scan(categories: [Category], volume: VolumeInfo, progress: @escaping @Sendable (ScanProgress) -> Void) async -> StorageBreakdown {
         let sizer = DirectorySizer(checksClones: false)
+        let cloneAwareSizer = DirectorySizer(checksClones: true)
         var segments: [StorageSegment] = []
         for (index, category) in categories.enumerated() {
             if Task.isCancelled { break }
@@ -81,7 +105,8 @@ struct StorageBreakdownScanner: Sendable {
                 }
             }
             for path in category.paths where FileManager.default.fileExists(atPath: path) {
-                if let size = try? sizer.measure(path: path) {
+                if var size = try? (category.excludesSharedClones ? cloneAwareSizer : sizer).measure(path: path) {
+                    if category.excludesSharedClones { size.allocated = max(0, size.allocated - size.sharedCloneBytes) }
                     if size.inaccessibleCount == 0 || size.fileCount > 0 { anyReadable = true }
                     total.merge(size)
                 }

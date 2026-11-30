@@ -92,8 +92,11 @@ private struct StorageHero: View {
     }
 
     private func explorablePaths(_ id: String) -> [String] {
-        StorageBreakdownScanner.categories(home: PathUtilities.realHomeDirectory, personalFolders: model.settings.overviewFolders)
-            .first { $0.id == id }?.paths.filter { FileManager.default.fileExists(atPath: $0) } ?? []
+        guard let category = StorageBreakdownScanner.categories(home: PathUtilities.realHomeDirectory,
+                                                                personalFolders: model.settings.overviewFolders)
+            .first(where: { $0.id == id }) else { return [] }
+        if let root = category.browseRoot { return [root] }
+        return category.paths.filter { FileManager.default.fileExists(atPath: $0) }
     }
 
     private func explore(_ path: String) {

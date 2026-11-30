@@ -235,3 +235,25 @@ struct FinerDeveloperTests {
         #expect(items.first?.allowsPermanentRemoval == false)
     }
 }
+
+@Suite("Overview: the rest of ~/Library and home get their own slices")
+struct BreakdownRestTests {
+    @Test("Leftover Library and home folders are listed once; folders other categories measure are not")
+    func rest() throws {
+        let temp = try TempDirectory()
+        let home = try temp.dir("home")
+        for rel in ["Library/Caches", "Library/Mail", "Library/Messages", "Library/Developer", "Desktop", ".cache/huggingface",
+                    ".claude", "Projects", "Library/Application Support"] {
+            try temp.dir("home/" + rel)
+        }
+        let categories = StorageBreakdownScanner.categories(home: home, personalFolders: ["Desktop"])
+        let library = try #require(categories.first { $0.id == "library-other" })
+        let names = Set(library.paths.map { ($0 as NSString).lastPathComponent })
+        #expect(names == ["Mail", "Messages"])
+        #expect(library.browseRoot == home.path + "/Library")
+        let homeRest = Set(try #require(categories.first { $0.id == "home-other" }).paths.map { ($0 as NSString).lastPathComponent })
+        // .cache holds a measured folder (huggingface), so it is left out rather than counted twice.
+        #expect(homeRest == ["Projects"])
+        #expect(categories.first { $0.id == "system" }?.excludesSharedClones == true)
+    }
+}
