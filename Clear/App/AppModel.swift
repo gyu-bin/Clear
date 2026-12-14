@@ -203,9 +203,10 @@ final class AppModel {
     func stop(_ action: StopAction) {
         Task { @MainActor in
             switch action {
-            case .simulator(let udid):
-                guard udid.wholeMatch(of: XcodeAdapter.udidPattern) != nil else { return }
-                _ = try? await commandRunner.run(.xcrun, ["simctl", "shutdown", udid], timeout: 60)
+            case .simulators(let udids):
+                for udid in udids where udid.wholeMatch(of: XcodeAdapter.udidPattern) != nil {
+                    _ = try? await commandRunner.run(.xcrun, ["simctl", "shutdown", udid], timeout: 60)
+                }
             case .emulator(let name):
                 _ = await runOffMain { ProcessInspector.terminateEmulators(avdName: name) }
             }

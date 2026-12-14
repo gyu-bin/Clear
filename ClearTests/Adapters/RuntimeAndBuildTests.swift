@@ -60,6 +60,7 @@ struct RuntimeAndBuildTests {
         let list = XcodeAdapter.runtimeCandidates(
             json: json, devices: ["com.apple.CoreSimulator.SimRuntime.iOS-26-2": [booted]], now: Date(), running: [])
         #expect(list.first?.risk == .blocked)
+        #expect(list.first?.stopAction == .simulators(udids: ["55555555-5555-5555-5555-555555555555"]))
         #expect(XcodeAdapter.runtimeCandidates(json: "not json", devices: [:], now: Date(), running: []).isEmpty)
     }
 
@@ -72,8 +73,10 @@ struct RuntimeAndBuildTests {
                       size: 2 * 1024 * 1024, modified: twoDaysAgo)
         try temp.file("home/Library/Developer/Xcode/DerivedData/Busy-abcdefghijk/Build/out.o", size: 2 * 1024 * 1024)
 
+        // Xcode keeps its build service running the whole time it is open.
         var xcodeOpen = ProcessSnapshot()
         xcodeOpen.bundleIdentifiers = ["com.apple.dt.Xcode"]
+        xcodeOpen.executableNames = ["swbbuildservice", "xcbbuildservice"]
         let report = await XcodeAdapter().scan(env.context(processes: xcodeOpen))
         let idle = try #require(report.candidates.first { $0.title == "Idle DerivedData" })
         let busy = try #require(report.candidates.first { $0.title == "Busy DerivedData" })
@@ -81,7 +84,7 @@ struct RuntimeAndBuildTests {
         #expect(idle.risk == .review)
         #expect(!idle.guards.contains { $0.kind == .bundleID })
         #expect(!idle.isDefaultSelected)
-        #expect(busy.runningGuards == ["Xcode"])
+        #expect(busy.runningGuards.contains("Xcode"))
         #expect(busy.riskReason.contains("Xcode를 끄면"))
 
         // The validator lets the idle one through while Xcode is open.
@@ -89,10 +92,14 @@ struct RuntimeAndBuildTests {
         #expect(validator.validate(idle, processes: xcodeOpen) == .approved)
         #expect(validator.validate(busy, processes: xcodeOpen) != .approved)
 
-        // A running build still blocks it.
+        // A build of that project names the folder in its arguments, and still blocks it.
         var building = xcodeOpen
-        building.executableNames = ["xcodebuild"]
+        building.interpreterCommandLines = ["swift-frontend -frontend -c -o \(try #require(idle.path).lowercased())/build/out.o"]
         #expect(validator.validate(idle, processes: building) != .approved)
+        // An agent building another project does not.
+        var otherBuild = xcodeOpen
+        otherBuild.interpreterCommandLines = ["xcodebuild -workspace /users/me/other/other.xcworkspace build"]
+        #expect(validator.validate(idle, processes: otherBuild) == .approved)
 
         // Without Xcode, DerivedData stays a safe, preselected item.
         let closed = await XcodeAdapter().scan(env.context())

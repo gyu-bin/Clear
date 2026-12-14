@@ -70,7 +70,8 @@ struct PathTarget: Hashable, Sendable {
 
 /// A fixed command run through a trusted executable (never via a shell).
 enum StopAction: Hashable, Sendable {
-    case simulator(udid: String)
+    /// Shuts down these booted simulators (one device, or all on a runtime).
+    case simulators(udids: [String])
     case emulator(avdName: String)
 }
 

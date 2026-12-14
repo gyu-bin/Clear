@@ -133,17 +133,20 @@ struct XcodeAdapter: ToolAdapter {
     /// picked by default.
     static func allowingWhileXcodeOpen(_ candidate: CleanupCandidate, ctx: ScanContext) -> CleanupCandidate {
         var c = candidate
-        guard c.risk != .blocked, c.runningGuards.contains("Xcode") else { return c }
+        guard c.risk != .blocked, !c.runningGuards.isEmpty, let path = c.path else { return c }
         guard let newest = c.size.newestModification,
               ctx.scannedAt.timeIntervalSince(newest) >= idleWhileXcodeOpen else {
-            c.riskReason += " · Xcode에서 지금 쓰는 프로젝트 — Xcode를 끄면 정리할 수 있음"
+            c.riskReason += " · 지금 빌드에 쓰는 중 — 빌드가 끝나고 1시간 뒤 또는 Xcode를 끄면 정리할 수 있음"
             return c
         }
-        c.guards = c.guards.filter { $0.kind != .bundleID }
+        // Xcode and its build service (XCBBuildService / SWBBuildService) stay up
+        // as long as Xcode is open. A build of this project names this folder in
+        // the compiler's and linker's arguments, so that is what still blocks it.
+        c.guards = [.pathInUse(path, "이 폴더로 빌드 중인 프로세스")]
         c.runningGuards = ctx.processes.runningGuards(c.guards)
         if c.runningGuards.isEmpty {
             c.risk = .review
-            c.riskReason += " · Xcode가 켜져 있지만 \(GeneralCleanupScanner.idleText(ctx.scannedAt.timeIntervalSince(newest))) 이후 안 씀"
+            c.riskReason += " · Xcode가 켜져 있지만 \(GeneralCleanupScanner.idleText(ctx.scannedAt.timeIntervalSince(newest))) 이후 빌드하지 않음"
         }
         return c
     }
@@ -206,14 +209,15 @@ struct XcodeAdapter: ToolAdapter {
                 return versionKey(v).lexicographicallyPrecedes(versionKey(version)) ? nil : v
             }.max { versionKey($0).lexicographicallyPrecedes(versionKey($1)) }
             let deviceList = devices[rid] ?? []
-            let booted = deviceList.filter { $0.state == "Booted" }.count
+            let bootedIDs = deviceList.filter { $0.state == "Booted" }.map(\.udid)
+            let booted = bootedIDs.count
             let lastUsed = date(runtime.lastUsedAt)
 
             var reason: String
             let risk: RiskLevel
             if booted > 0 {
                 risk = .blocked
-                reason = "이 런타임의 시뮬레이터 \(booted)개가 켜져 있음 — 시뮬레이터를 끈 뒤 다시 스캔하세요"
+                reason = "이 런타임의 시뮬레이터 \(booted)개가 켜져 있음 — '끄기'를 누르면 끈 뒤 다시 확인합니다"
             } else if let newer {
                 risk = .review
                 reason = "더 새로운 \(parts.platform) \(newer) 런타임이 있음"
@@ -225,7 +229,7 @@ struct XcodeAdapter: ToolAdapter {
                 if !deviceList.isEmpty { reason += " · 시뮬레이터 \(deviceList.count)개" }
                 if let lastUsed { reason += " · 마지막 사용 \(GeneralCleanupScanner.idleText(now.timeIntervalSince(lastUsed)))" }
             }
-            result.append(CleanupCandidate(
+            var candidate = CleanupCandidate(
                 id: "simruntime:\(runtime.identifier)", title: "\(name) 시뮬레이터 런타임",
                 subtitle: "xcrun simctl runtime delete \(runtime.identifier)", category: .simulator,
                 ruleID: "dev.xcode.simRuntime", risk: risk, riskReason: reason,
@@ -237,7 +241,9 @@ struct XcodeAdapter: ToolAdapter {
                 target: .command(TrustedCommand(tool: .xcrun, arguments: ["simctl", "runtime", "delete", runtime.identifier])),
                 guards: runtimeGuards, preferredMethod: .permanent, allowsPermanentRemoval: true,
                 warning: risk == .manual ? "\(parts.platform) 시뮬레이터를 다시 쓰려면 런타임을 다시 내려받아야 합니다." : nil,
-                runningGuards: running))
+                runningGuards: running)
+            if !bootedIDs.isEmpty { candidate.stopAction = .simulators(udids: bootedIDs) }
+            result.append(candidate)
         }
         return result.sorted { $0.estimatedBytes > $1.estimatedBytes }
     }
@@ -271,7 +277,8 @@ struct XcodeAdapter: ToolAdapter {
                 subtitle: project.map { "원본: \($0)" }, category: .xcode, ruleID: "dev.xcode.claudeSimBuild",
                 risk: .safe, riskReason: "Claude가 iOS 시뮬레이터로 앱을 실행할 때 만든 빌드 — 다음 실행 때 다시 빌드",
                 impact: "다음 시뮬레이터 실행이 처음부터 다시 빌드되어 오래 걸립니다.",
-                regenerable: true, guards: Self.buildGuards + [.pathInUse(folder.path)], minimumSize: 50 * 1024 * 1024)
+                regenerable: true, guards: [.pathInUse(folder.path, "이 폴더로 빌드 중인 프로세스")],
+                minimumSize: 50 * 1024 * 1024)
             guard var c = ctx.makeCandidate(at: folder, root: claude, spec: spec) else { continue }
             if let newest = c.size.newestModification, c.risk != .blocked {
                 let idle = ctx.scannedAt.timeIntervalSince(newest)
@@ -281,8 +288,6 @@ struct XcodeAdapter: ToolAdapter {
             report.candidates.append(c)
         }
     }
-
-    static let buildGuards: [ProcessGuard] = DeveloperGuards.xcode.filter { $0.kind != .bundleID }
 
     // MARK: Archives
 
@@ -324,7 +329,7 @@ struct XcodeAdapter: ToolAdapter {
                     title: "아카이브 · \(info.version)", category: .xcode, ruleID: "dev.xcode.archive", risk: .manual,
                     riskReason: "최근 \(Self.archivesKept)개보다 오래된 배포 빌드 — 이 빌드의 크래시를 분석할 일(dSYM)이 있으면 남겨 두세요",
                     impact: "휴지통으로 이동합니다. Xcode Organizer에서 이 빌드가 사라집니다.",
-                    regenerable: false, guards: [.app("com.apple.dt.Xcode", "Xcode")], preferredMethod: .trash,
+                    regenerable: false, guards: [.pathInUse(info.url.path, "이 아카이브를 쓰는 프로세스")], preferredMethod: .trash,
                     allowsPermanentRemoval: false, minimumSize: 1024 * 1024)
                 if let c = ctx.makeCandidate(at: info.url, root: devRoot, spec: spec) { report.candidates.append(c) }
             }
@@ -395,7 +400,7 @@ struct XcodeAdapter: ToolAdapter {
                     guards: DeveloperGuards.simulator, preferredMethod: .permanent, allowsPermanentRemoval: true,
                     warning: "시뮬레이터 안의 앱 데이터는 복구할 수 없습니다.",
                     runningGuards: ctx.processes.runningGuards(DeveloperGuards.simulator))
-                if booted { simulator.stopAction = .simulator(udid: device.udid) }
+                if booted { simulator.stopAction = .simulators(udids: [device.udid]) }
                 report.candidates.append(simulator)
             }
         }
