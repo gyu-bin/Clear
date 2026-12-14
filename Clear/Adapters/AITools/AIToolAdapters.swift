@@ -83,8 +83,11 @@ enum AIToolAdapters {
             .init(relativePath: ".codex/attachments", title: "첨부 파일", role: .data),
             .init(relativePath: ".codex/skills", title: "스킬", role: .settings),
         ],
-        notes: ["세션, 인증, 메모리 데이터베이스(*.sqlite)는 보호됩니다. 작업 트리는 2주 넘게 안 쓴 것만 제안합니다."],
-        extra: { ctx, report in await CodexWorktrees.scan(ctx, into: &report) })
+        notes: ["인증, 설정, 메모리 데이터베이스(*.sqlite)는 보호됩니다. 대화 기록은 30일 넘게 안 쓴 날짜만, 작업 트리는 2주 넘게 안 쓴 것만 직접 선택으로 제안합니다."],
+        extra: { ctx, report in
+            await CodexWorktrees.scan(ctx, into: &report)
+            CodexOldSessions.scan(ctx, into: &report)
+        })
 
     static let cursor = DirectoryToolAdapter(
         id: "cursor", name: "Cursor", symbol: "cursorarrow.rays", kind: .ai,
@@ -334,5 +337,75 @@ enum CodexWorktrees {
             }
             report.candidates.append(c)
         }
+    }
+}
+
+/// Codex conversations older than 30 days, offered by month (or by day when the
+/// month still holds recent ones). A day counts as old only when nothing in it
+/// was written for 30 days, so a resumed conversation keeps its day. Manual,
+/// trash-only, never preselected.
+enum CodexOldSessions {
+    static let age: TimeInterval = 30 * 86_400
+    static let minimumSize: Int64 = 1024 * 1024
+
+    static func scan(_ ctx: ScanContext, into report: inout ToolReport) {
+        let codex = ctx.url(".codex")
+        let sessions = codex.appendingPathComponent("sessions")
+        func numbered(_ dir: URL, digits: Int) -> [URL] {
+            (ctx.children(of: dir) ?? []).filter {
+                $0.lastPathComponent.count == digits && $0.lastPathComponent.allSatisfy(\.isNumber) && ctx.isDirectory($0)
+            }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        }
+        for year in numbered(sessions, digits: 4) {
+            for month in numbered(year, digits: 2) {
+                let days = numbered(month, digits: 2)
+                guard !days.isEmpty else { continue }
+                let label = "\(year.lastPathComponent)년 \(Int(month.lastPathComponent) ?? 0)월"
+                // The whole month when every day in it is old.
+                if let whole = candidate(month, title: "Codex 대화 기록 · \(label)", ctx: ctx, root: codex),
+                   whole.isOld {
+                    report.candidates.append(whole.candidate)
+                    continue
+                }
+                for day in days {
+                    if let c = candidate(day, title: "Codex 대화 기록 · \(label) \(Int(day.lastPathComponent) ?? 0)일",
+                                         ctx: ctx, root: codex), c.isOld {
+                        report.candidates.append(c.candidate)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func candidate(_ folder: URL, title: String, ctx: ScanContext,
+                                  root: URL) -> (candidate: CleanupCandidate, isOld: Bool)? {
+        let spec = CandidateSpec(
+            id: "codex-sessions:\(folder.path)", title: title, category: .aiHistory, ruleID: "ai.codex.oldSessions",
+            risk: .manual, riskReason: "30일 넘게 안 쓴 Codex 대화",
+            impact: "휴지통으로 이동합니다. 지운 대화는 Codex에서 다시 열거나 이어 쓸 수 없습니다. 휴지통을 비우기 전에는 되돌릴 수 있습니다.",
+            regenerable: false, guards: [.pathInUse(PathUtilities.canonicalPath(folder.path) ?? folder.path, "이 대화를 쓰는 Codex")],
+            preferredMethod: .trash, allowsPermanentRemoval: false, minimumSize: minimumSize)
+        guard var c = ctx.makeCandidate(at: folder, root: root, spec: spec),
+              let last = c.size.newestModification else { return nil }
+        let idle = ctx.scannedAt.timeIntervalSince(last)
+        let conversations = conversationCount(in: folder)
+        c.subtitle = "대화 \(conversations)개 · " + c.subtitle
+        if c.risk != .blocked {
+            if !c.runningGuards.isEmpty {
+                c.risk = .blocked
+                c.riskReason = "Codex가 이 대화를 쓰고 있음"
+            } else {
+                c.riskReason += " · 마지막 대화 \(GeneralCleanupScanner.idleText(idle))"
+            }
+        }
+        c.warning = "지운 대화는 Codex에서 다시 열 수 없습니다."
+        return (c, idle >= age)
+    }
+
+    static func conversationCount(in folder: URL) -> Int {
+        guard let walker = FileManager.default.enumerator(atPath: folder.path) else { return 0 }
+        var count = 0
+        for case let name as String in walker where name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst") { count += 1 }
+        return count
     }
 }

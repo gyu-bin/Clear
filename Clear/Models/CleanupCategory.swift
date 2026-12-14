@@ -38,6 +38,7 @@ enum CleanupCategory: String, Codable, Sendable, CaseIterable {
     case aiCache
     case aiLogs
     case aiModels
+    case aiHistory
     case appBundle
     case appLeftover
     case duplicate
@@ -78,6 +79,7 @@ enum CleanupCategory: String, Codable, Sendable, CaseIterable {
         case .aiCache: "AI 도구 캐시"
         case .aiLogs: "AI 도구 로그"
         case .aiModels: "로컬 모델"
+        case .aiHistory: "오래된 AI 대화 기록"
         case .appBundle: "앱 번들"
         case .appLeftover: "앱 관련 파일"
         case .duplicate: "중복 파일"
@@ -120,6 +122,7 @@ enum CleanupCategory: String, Codable, Sendable, CaseIterable {
         case .aiCache: "sparkles"
         case .aiLogs: "text.alignleft"
         case .aiModels: "brain"
+        case .aiHistory: "bubble.left.and.text.bubble.right"
         case .appBundle: "app"
         case .appLeftover: "folder.badge.questionmark"
         case .duplicate: "doc.on.doc"
@@ -147,7 +150,7 @@ enum CleanupCategory: String, Codable, Sendable, CaseIterable {
         case .xcode, .simulator, .swiftPackages, .node, .expo, .gradle, .android, .homebrew, .docker,
              .androidEmulator, .virtualMachine: .developer
         case .projectBuild, .projectDependencies: .projects
-        case .aiCache, .aiLogs, .aiModels: .aiTools
+        case .aiCache, .aiLogs, .aiModels, .aiHistory: .aiTools
         case .appBundle, .appLeftover: .applications
         case .duplicate, .similarPhoto: .duplicates
         }

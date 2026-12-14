@@ -153,3 +153,60 @@ struct RuntimeAndBuildTests {
         #expect(names == ["com_apple_MobileAsset_AppleDeveloperDocumentation", "com_apple_MobileAsset_iOSSimulatorRuntime"])
     }
 }
+
+@Suite("Old Codex conversations")
+struct CodexOldSessionTests {
+    private func rollout(_ temp: TempDirectory, _ day: String, _ name: String, daysAgo: Double) throws {
+        try temp.file("home/.codex/sessions/\(day)/rollout-\(name).jsonl.zst", size: 2 * 1024 * 1024,
+                      modified: Date().addingTimeInterval(-daysAgo * 86_400))
+    }
+
+    @Test("Whole old months and old days are offered by hand to the Trash; recent days and the rest stay")
+    func oldSessions() async throws {
+        let temp = try TempDirectory()
+        let env = try FakeEnvironment(temp)
+        try rollout(temp, "2026/09/01", "a", daysAgo: 100)
+        try rollout(temp, "2026/09/02", "b", daysAgo: 99)
+        try rollout(temp, "2026/11/01", "c", daysAgo: 45)
+        try rollout(temp, "2026/11/02", "d", daysAgo: 44)
+        // Started on an old day but resumed yesterday: that day stays.
+        try rollout(temp, "2026/11/03", "e", daysAgo: 1)
+        try rollout(temp, "2026/12/01", "f", daysAgo: 2)
+        try temp.file("home/.codex/session_index.jsonl", size: 4096)
+
+        var report = ToolReport(id: "codex", name: "Codex", symbol: "x", kind: .ai, installed: true)
+        CodexOldSessions.scan(env.context(), into: &report)
+        let titles = report.candidates.map(\.title)
+        #expect(titles == ["Codex 대화 기록 · 2026년 9월", "Codex 대화 기록 · 2026년 11월 1일", "Codex 대화 기록 · 2026년 11월 2일"])
+        for c in report.candidates {
+            #expect(c.risk == .manual, "\(c.title): \(c.riskReason)")
+            #expect(!c.allowsPermanentRemoval)
+            #expect(!c.isDefaultSelected)
+            #expect(c.category == .aiHistory)
+        }
+        #expect(report.candidates.first?.subtitle.hasPrefix("대화 2개") == true)
+        #expect(CleanupPlanner(preferTrash: false).makePlan(title: "t", selection: report.candidates)
+            .items.allSatisfy { $0.method == .trash })
+
+        // The validator lets the picked date folders through.
+        let validator = CleanupValidator(policy: env.policy(), fileSystem: LocalFileSystem(), commandRunner: MockCommandRunner())
+        #expect(report.candidates.allSatisfy { validator.validate($0, processes: .empty) == .approved })
+    }
+
+    @Test("Only date folders are carved out of the protected sessions folder")
+    func policyCarveOut() throws {
+        let temp = try TempDirectory()
+        let env = try FakeEnvironment(temp)
+        let policy = env.policy()
+        let sessions = policy.codexSessionsRoot
+        #expect(policy.protectionReason(for: sessions + "/2026/10") == nil)
+        #expect(policy.protectionReason(for: sessions + "/2026/10/01") == nil)
+        #expect(policy.protectionReason(for: sessions) != nil)
+        #expect(policy.protectionReason(for: sessions + "/2026") != nil)
+        #expect(policy.protectionReason(for: sessions + "/2026/10/01/rollout-a.jsonl") != nil)
+        #expect(policy.protectionReason(for: sessions + "/2026/10/01/x") != nil)
+        #expect(policy.protectionReason(for: sessions + "/notes/10") != nil)
+        #expect(policy.protectionReason(for: env.home.path + "/.codex/auth.json") != nil)
+        #expect(policy.protectionReason(for: env.home.path + "/.codex/session_index.jsonl") != nil)
+    }
+}

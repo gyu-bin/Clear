@@ -15,7 +15,7 @@ enum JunkGroup: String, CaseIterable, Identifiable {
         case .projects: "프로젝트 빌드·생성물"
         case .tempWork: "임시 작업 폴더 (/tmp)"
         case .emulators: "에뮬레이터·가상머신"
-        case .aiTools: "AI 도구 캐시"
+        case .aiTools: "AI 도구 캐시·오래된 기록"
         case .logs: "로그 파일"
         case .screenshots: "스크린샷·화면 기록"
         case .downloads: "다운로드의 큰 파일"
@@ -58,7 +58,7 @@ enum JunkGroup: String, CaseIterable, Identifiable {
         case .node, .expo, .gradle, .android, .homebrew, .docker: .developer
         case .projectBuild, .projectDependencies: .projects
         case .sharedTemporary: .tempWork
-        case .aiCache, .aiModels: .aiTools
+        case .aiCache, .aiModels, .aiHistory: .aiTools
         case .logs, .aiLogs: .logs
         case .screenshots: .screenshots
         case .downloads: .downloads

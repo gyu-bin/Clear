@@ -9,6 +9,10 @@ import Foundation
 ///    removing an ancestor would remove it too); `subtree` additionally protects
 ///    everything inside it. Name-based protections catch things like `.git` or
 ///    `*.photoslibrary` wherever they appear.
+private extension Character {
+    var isASCIIDigit: Bool { ("0"..."9").contains(self) }
+}
+
 struct SafetyPolicy: Sendable {
     enum Scope: Sendable { case exact, subtree }
 
@@ -33,6 +37,11 @@ struct SafetyPolicy: Sendable {
     let protectionExceptions: [String]
     /// User-configured exclusions (subtree).
     var exclusions: [String]
+    /// Codex keeps conversations in `sessions/<year>/<month>/<day>/`. Those date
+    /// folders themselves (never a file, never `sessions` or a year) may be
+    /// removed when the user picks old conversations; everything else in it stays
+    /// protected. How old they must be is the scanner's rule.
+    let codexSessionsRoot: String
 
     init(home: URL = PathUtilities.realHomeDirectory,
          temporaryDirectory: URL = PathUtilities.userTemporaryDirectory,
@@ -144,6 +153,7 @@ struct SafetyPolicy: Sendable {
             ".fseventsd": "파일 시스템 이벤트",
         ]
         protectionExceptions = [p("Library/Containers/com.apple.mail/Data/Library/Mail Downloads")]
+        codexSessionsRoot = p(".codex/sessions")
         protectedFilesInTrees = [
             (p(".codex"), [".sqlite", ".sqlite-wal", ".sqlite-shm", ".jsonl", ".json", ".toml", ".md"], "Codex 기록·설정"),
             (p(".claude"), [".jsonl", ".json", ".md", ".sqlite"], "Claude Code 기록·설정"),
@@ -176,6 +186,7 @@ struct SafetyPolicy: Sendable {
             if rule.suffixes.contains(where: { lowerName.hasSuffix($0) }) { return rule.reason }
         }
         let exempt = protectionExceptions.contains { PathUtilities.isSameOrDescendant(path, of: $0) }
+            || isCodexSessionDateFolder(path)
         for prot in protections where !exempt {
             if path == prot.path { return prot.reason }
             // Removing an ancestor of a protected location would remove it too.
@@ -193,6 +204,15 @@ struct SafetyPolicy: Sendable {
             return "사용자 제외 경로"
         }
         return nil
+    }
+
+    /// `~/.codex/sessions/2026/10` or `~/.codex/sessions/2026/10/01`.
+    func isCodexSessionDateFolder(_ path: String) -> Bool {
+        guard PathUtilities.isStrictDescendant(path, of: codexSessionsRoot) else { return false }
+        let parts = path.dropFirst(codexSessionsRoot.count + 1).split(separator: "/", omittingEmptySubsequences: false)
+        let lengths = [4, 2, 2]
+        guard parts.count == 2 || parts.count == 3 else { return false }
+        return parts.enumerated().allSatisfy { i, part in part.count == lengths[i] && part.allSatisfy(\.isASCIIDigit) }
     }
 
     /// The registered allowed root that contains `path`, if any.
