@@ -42,6 +42,11 @@ struct SafetyPolicy: Sendable {
     /// removed when the user picks old conversations; everything else in it stays
     /// protected. How old they must be is the scanner's rule.
     let codexSessionsRoot: String
+    /// Cursor keeps every chat in one database inside its otherwise protected `User`
+    /// folder. Only that file and its SQLite side files may be removed, when the user
+    /// picks them.
+    let cursorChatDatabase: String
+    static let cursorChatSideFiles = ["-wal", "-shm", ".backup"]
 
     init(home: URL = PathUtilities.realHomeDirectory,
          temporaryDirectory: URL = PathUtilities.userTemporaryDirectory,
@@ -60,6 +65,7 @@ struct SafetyPolicy: Sendable {
             p(".electron-gyp"), p(".nuget"), p(".composer"), p("Library/iTunes"), p("Desktop"),
             p(".claude"), p(".codex"), p(".ollama"), p(".lmstudio"), p("Library/Android/sdk/ndk"),
             p("Library/Android/sdk/system-images"), p("Parallels"), p("VirtualBox VMs"), p(".aside"),
+            p("Documents/Codex"),
             p("Library/Application Support/Cursor"), p("Library/Application Support/Claude"),
             p("Library/Application Support/Code"),
             // App uninstall locations
@@ -97,6 +103,7 @@ struct SafetyPolicy: Sendable {
             (p(".android/avd"), "Android 에뮬레이터 폴더 자체"),
             (p("Library/Developer/Xcode/Archives"), "Xcode Archives 폴더 자체"), (p(".codex/worktrees"), "Codex 작업 트리 폴더 자체"), (p("Parallels"), "Parallels 폴더 자체"),
             (p("VirtualBox VMs"), "VirtualBox 폴더 자체"), (p(".aside"), "Aside 데이터 폴더"),
+            (p("Documents/Codex"), "Codex 작업 폴더 모음"),
         ]
         let subtrees: [(String, String)] = [
             ("/System", "macOS 시스템"), ("/usr", "시스템 바이너리"), ("/bin", "시스템 바이너리"),
@@ -154,6 +161,7 @@ struct SafetyPolicy: Sendable {
         ]
         protectionExceptions = [p("Library/Containers/com.apple.mail/Data/Library/Mail Downloads")]
         codexSessionsRoot = p(".codex/sessions")
+        cursorChatDatabase = p("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
         protectedFilesInTrees = [
             (p(".codex"), [".sqlite", ".sqlite-wal", ".sqlite-shm", ".jsonl", ".json", ".toml", ".md"], "Codex 기록·설정"),
             (p(".claude"), [".jsonl", ".json", ".md", ".sqlite"], "Claude Code 기록·설정"),
@@ -186,7 +194,7 @@ struct SafetyPolicy: Sendable {
             if rule.suffixes.contains(where: { lowerName.hasSuffix($0) }) { return rule.reason }
         }
         let exempt = protectionExceptions.contains { PathUtilities.isSameOrDescendant(path, of: $0) }
-            || isCodexSessionDateFolder(path)
+            || isCodexSessionDateFolder(path) || isCursorChatDatabase(path)
         for prot in protections where !exempt {
             if path == prot.path { return prot.reason }
             // Removing an ancestor of a protected location would remove it too.
@@ -213,6 +221,11 @@ struct SafetyPolicy: Sendable {
         let lengths = [4, 2, 2]
         guard parts.count == 2 || parts.count == 3 else { return false }
         return parts.enumerated().allSatisfy { i, part in part.count == lengths[i] && part.allSatisfy(\.isASCIIDigit) }
+    }
+
+    /// `state.vscdb` itself or one of its side files; nothing else in Cursor's `User` folder.
+    func isCursorChatDatabase(_ path: String) -> Bool {
+        path == cursorChatDatabase || Self.cursorChatSideFiles.contains { path == cursorChatDatabase + $0 }
     }
 
     /// The registered allowed root that contains `path`, if any.

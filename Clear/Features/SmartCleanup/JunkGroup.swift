@@ -56,7 +56,7 @@ enum JunkGroup: String, CaseIterable, Identifiable {
         case .xcode, .swiftPackages: .xcode
         case .simulator, .androidEmulator, .virtualMachine: .emulators
         case .node, .expo, .gradle, .android, .homebrew, .docker: .developer
-        case .projectBuild, .projectDependencies: .projects
+        case .projectBuild, .projectDependencies, .gitData: .projects
         case .sharedTemporary: .tempWork
         case .aiCache, .aiModels, .aiHistory: .aiTools
         case .logs, .aiLogs: .logs

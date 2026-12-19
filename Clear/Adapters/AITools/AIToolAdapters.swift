@@ -83,9 +83,10 @@ enum AIToolAdapters {
             .init(relativePath: ".codex/attachments", title: "첨부 파일", role: .data),
             .init(relativePath: ".codex/skills", title: "스킬", role: .settings),
         ],
-        notes: ["인증, 설정, 메모리 데이터베이스(*.sqlite)는 보호됩니다. 대화 기록은 30일 넘게 안 쓴 날짜만, 작업 트리는 2주 넘게 안 쓴 것만 직접 선택으로 제안합니다."],
+        notes: ["인증, 설정, 메모리 데이터베이스(*.sqlite)는 보호됩니다. 대화 기록은 30일 넘게 안 쓴 날짜만, 작업 트리와 작업 폴더(문서/Codex)는 2주 넘게 안 쓴 것만 직접 선택으로 제안합니다. 올리지 않은 커밋이나 변경이 있는 작업 폴더는 막습니다."],
         extra: { ctx, report in
             await CodexWorktrees.scan(ctx, into: &report)
+            await CodexTaskFolders.scan(ctx, into: &report)
             CodexOldSessions.scan(ctx, into: &report)
         })
 
@@ -115,7 +116,8 @@ enum AIToolAdapters {
             .init(relativePath: "Library/Application Support/Cursor/AgentStores", title: "에이전트 데이터", role: .data),
             .init(relativePath: ".cursor", title: "확장 및 설정", role: .settings),
         ],
-        notes: ["Cursor가 실행 중이면 캐시 정리를 건너뜁니다."])
+        notes: ["Cursor가 실행 중이면 캐시 정리를 건너뜁니다. 대화 저장소는 30일 넘게 안 썼을 때만 직접 선택으로 제안합니다."],
+        extra: { ctx, report in CursorChatHistory.scan(ctx, into: &report) })
 
     static let claudeDesktop = DirectoryToolAdapter(
         id: "claude-desktop", name: "Claude", symbol: "bubble.left.and.text.bubble.right", kind: .ai,
@@ -407,5 +409,153 @@ enum CodexOldSessions {
         var count = 0
         for case let name as String in walker where name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst") { count += 1 }
         return count
+    }
+}
+
+/// Work folders the Codex app makes per task (`~/Documents/Codex/<date>/<task>`).
+/// Offered once idle for two weeks, by hand and to the Trash. A task holding Git
+/// work that exists nowhere else (changes, unpushed commits, stashes, no remote)
+/// is blocked, as is one Git cannot answer for.
+enum CodexTaskFolders {
+    static let idleAge: TimeInterval = 14 * 86_400
+    static let minimumSize: Int64 = 50 * 1024 * 1024
+    static let repositoryDepth = 5
+
+    static func scan(_ ctx: ScanContext, into report: inout ToolReport) async {
+        let root = ctx.url("Documents/Codex")
+        for day in ctx.children(of: root) ?? [] where ctx.isDirectory(day) && isDate(day.lastPathComponent) {
+            for task in ctx.children(of: day) ?? [] where ctx.isDirectory(task) {
+                if Task.isCancelled { return }
+                let path = PathUtilities.canonicalPath(task.path) ?? task.path
+                let spec = CandidateSpec(
+                    id: "codex-task:\(path)",
+                    title: "Codex 작업 폴더 · \(day.lastPathComponent)/\(task.lastPathComponent)",
+                    category: .aiCache, ruleID: "ai.codex.taskFolder", risk: .manual,
+                    riskReason: "Codex가 작업마다 만든 폴더",
+                    impact: "휴지통으로 이동합니다. 휴지통을 비우기 전에는 되돌릴 수 있습니다.",
+                    regenerable: false, guards: [.pathInUse(path)], preferredMethod: .trash,
+                    allowsPermanentRemoval: false, toleratesContentChanges: false,
+                    warning: "폴더 안의 결과물(문서·이미지 등)도 함께 휴지통으로 갑니다. 쓸 것은 먼저 옮겨 두세요.",
+                    minimumSize: minimumSize)
+                guard var c = ctx.makeCandidate(at: task, root: root, spec: spec),
+                      let last = lastUse(of: path) ?? c.size.newestModification,
+                      ctx.scannedAt.timeIntervalSince(last) >= idleAge else { continue }
+                c.lastModified = last
+                if c.risk != .blocked {
+                    let repositories = repositories(in: path)
+                    var unsaved: [String] = []
+                    for repository in repositories {
+                        if let problem = await unsavedWork(in: repository, runner: ctx.commandRunner) {
+                            unsaved.append("\((repository as NSString).lastPathComponent): \(problem)")
+                        }
+                    }
+                    if !c.runningGuards.isEmpty {
+                        c.risk = .blocked
+                        c.riskReason = "실행 중인 프로세스가 이 폴더를 쓰고 있음"
+                    } else if !unsaved.isEmpty {
+                        c.risk = .blocked
+                        c.riskReason = "여기에만 있는 작업 — " + unsaved.joined(separator: " · ")
+                    } else {
+                        c.riskReason = (repositories.isEmpty ? "Git 저장소 없음 — 결과물이 여기에만 있을 수 있음"
+                            : "커밋 안 한 변경·올리지 않은 커밋 없음")
+                            + " · 마지막 사용 \(GeneralCleanupScanner.idleText(ctx.scannedAt.timeIntervalSince(last)))"
+                    }
+                }
+                report.candidates.append(c)
+            }
+        }
+    }
+
+    /// `2026-10-03`
+    static func isDate(_ name: String) -> Bool {
+        let parts = name.split(separator: "-", omittingEmptySubsequences: false)
+        return parts.map(\.count) == [4, 2, 2] && parts.allSatisfy { $0.allSatisfy(\.isNumber) }
+    }
+
+    /// Newest file, leaving out installed packages and Git's own files (looking at a
+    /// repository can rewrite its index). Git activity counts through the HEAD log.
+    static func lastUse(of path: String) -> Date? {
+        var newest: time_t?
+        try? FTSWalker(root: path).walk { entry in
+            let name = (entry.path as NSString).lastPathComponent
+            if entry.kind == .directoryPre, entry.level > 0 {
+                if name == ".git" {
+                    var st = stat()
+                    if lstat(entry.path + "/logs/HEAD", &st) == 0 { newest = max(newest ?? 0, st.st_mtimespec.tv_sec) }
+                    return .skipDescendants
+                }
+                if ProjectAnalyzer.dependencyNames.contains(name) { return .skipDescendants }
+            }
+            if entry.kind == .file, name != ".DS_Store", let st = entry.stat { newest = max(newest ?? 0, st.st_mtimespec.tv_sec) }
+            return .continue
+        }
+        return newest.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+    }
+
+    /// Repositories and work trees in the task, including ones nested in others.
+    static func repositories(in path: String) -> [String] {
+        var found: [String] = []
+        try? FTSWalker(root: path).walk { entry in
+            let name = (entry.path as NSString).lastPathComponent
+            if name == ".git", entry.level > 0, entry.kind == .directoryPre || entry.kind == .file {
+                found.append((entry.path as NSString).deletingLastPathComponent)
+                return .skipDescendants
+            }
+            if entry.kind == .directoryPre, entry.level > 0,
+               entry.level > repositoryDepth || ProjectAnalyzer.dependencyNames.contains(name) { return .skipDescendants }
+            return .continue
+        }
+        return found
+    }
+
+    /// What would be lost with this repository, or nil when everything is on a remote.
+    static func unsavedWork(in repository: String, runner: CommandRunning) async -> String? {
+        func git(_ arguments: [String]) async -> CommandResult? {
+            try? await runner.run(.git, ["--no-optional-locks", "-C", repository] + arguments, timeout: 30)
+        }
+        guard let remotes = await git(["remote"]), remotes.succeeded,
+              let status = await git(["status", "--porcelain"]), status.succeeded else { return "Git 상태를 확인하지 못함" }
+        if remotes.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "원격 저장소 없음" }
+        // A work tree's branches and stashes live in its main repository; only its HEAD counts.
+        var isDirectory: ObjCBool = false
+        let isWorktree = FileManager.default.fileExists(atPath: repository + "/.git", isDirectory: &isDirectory) && !isDirectory.boolValue
+        // `stas[h]`: --glob without a wildcard would look for refs *under* refs/stash.
+        let revisions = isWorktree ? ["HEAD"] : ["HEAD", "--branches", "--glob=refs/stas[h]"]
+        guard let ahead = await git(["rev-list", "--count"] + revisions + ["--not", "--remotes"]), ahead.succeeded,
+              let commits = Int(ahead.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) else { return "Git 상태를 확인하지 못함" }
+        let changes = status.stdout.split(separator: "\n").count
+        var parts: [String] = []
+        if changes > 0 { parts.append("커밋 안 한 변경 \(changes)개") }
+        if commits > 0 { parts.append("올리지 않은 커밋 \(commits)개") }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+}
+
+/// Cursor's chat database (`state.vscdb`), which only grows. Offered by hand, to the
+/// Trash, once Cursor has not written it for 30 days. The same file holds the sign-in,
+/// so Cursor asks to log in again; settings and extensions are separate files.
+enum CursorChatHistory {
+    static let idleAge: TimeInterval = 30 * 86_400
+    static let minimumSize: Int64 = 100 * 1024 * 1024
+
+    static func scan(_ ctx: ScanContext, into report: inout ToolReport) {
+        let database = ctx.policy.cursorChatDatabase
+        let files = [database] + SafetyPolicy.cursorChatSideFiles.map { database + $0 }
+        guard let last = files.compactMap({ try? ctx.fileSystem.identity(atPath: $0).modificationDate }).max(),
+              ctx.scannedAt.timeIntervalSince(last) >= idleAge else { return }
+        let spec = CandidateSpec(
+            id: "cursor-chats:\(database)", title: "Cursor 대화 저장소", category: .aiHistory, ruleID: "ai.cursor.chats",
+            risk: .manual,
+            riskReason: "30일 넘게 안 쓴 Cursor의 전체 대화 · 마지막 사용 \(GeneralCleanupScanner.idleText(ctx.scannedAt.timeIntervalSince(last)))",
+            impact: "휴지통으로 이동합니다. Cursor의 모든 대화와 체크포인트가 사라지고 다시 로그인해야 합니다. 설정 파일, 단축키, 확장은 남습니다.",
+            regenerable: false,
+            guards: [.app("com.todesktop.230313mzl4w4u92", "Cursor"), .process("cursor", "Cursor")],
+            preferredMethod: .trash, allowsPermanentRemoval: false, toleratesContentChanges: false,
+            warning: "Cursor의 모든 대화 기록과 로그인 정보가 함께 사라집니다. 휴지통을 비우기 전에는 되돌릴 수 있습니다.",
+            minimumSize: minimumSize, companions: files.dropFirst().map { URL(fileURLWithPath: $0) })
+        if let c = ctx.makeCandidate(at: URL(fileURLWithPath: database),
+                                     root: ctx.url("Library/Application Support/Cursor"), spec: spec) {
+            report.candidates.append(c)
+        }
     }
 }

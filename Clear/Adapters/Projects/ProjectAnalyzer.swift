@@ -163,6 +163,7 @@ struct ProjectAnalyzer: Sendable {
         for i in candidates.indices {
             Self.describeAge(&candidates[i], projectActivity: activity, now: ctx.scannedAt)
         }
+        if isGit, let leftovers = await GitLeftovers.candidate(projectAt: path, ctx: ctx) { candidates.append(leftovers) }
         if !isGit { notes.append("Git 저장소가 아니므로 추적 여부를 확인할 수 없습니다. 생성 폴더만 후보로 표시합니다.") }
         if total.inaccessibleCount > 0 { notes.append("일부 폴더에 접근할 수 없어 크기가 실제보다 작게 표시될 수 있습니다.") }
 

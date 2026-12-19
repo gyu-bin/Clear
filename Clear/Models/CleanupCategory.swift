@@ -35,6 +35,7 @@ enum CleanupCategory: String, Codable, Sendable, CaseIterable {
     case docker
     case projectBuild
     case projectDependencies
+    case gitData
     case aiCache
     case aiLogs
     case aiModels
@@ -76,6 +77,7 @@ enum CleanupCategory: String, Codable, Sendable, CaseIterable {
         case .docker: "Docker"
         case .projectBuild: "빌드 산출물"
         case .projectDependencies: "프로젝트 의존성"
+        case .gitData: "옛 git 데이터"
         case .aiCache: "AI 도구 캐시"
         case .aiLogs: "AI 도구 로그"
         case .aiModels: "로컬 모델"
@@ -119,6 +121,7 @@ enum CleanupCategory: String, Codable, Sendable, CaseIterable {
         case .docker: "server.rack"
         case .projectBuild: "hammer.circle"
         case .projectDependencies: "cube.box"
+        case .gitData: "arrow.triangle.branch"
         case .aiCache: "sparkles"
         case .aiLogs: "text.alignleft"
         case .aiModels: "brain"
@@ -149,7 +152,7 @@ enum CleanupCategory: String, Codable, Sendable, CaseIterable {
              .browserCache, .screenshots, .mailAttachments, .startupItem: .general
         case .xcode, .simulator, .swiftPackages, .node, .expo, .gradle, .android, .homebrew, .docker,
              .androidEmulator, .virtualMachine: .developer
-        case .projectBuild, .projectDependencies: .projects
+        case .projectBuild, .projectDependencies, .gitData: .projects
         case .aiCache, .aiLogs, .aiModels, .aiHistory: .aiTools
         case .appBundle, .appLeftover: .applications
         case .duplicate, .similarPhoto: .duplicates
