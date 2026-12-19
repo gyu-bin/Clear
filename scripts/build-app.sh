@@ -42,11 +42,15 @@ else
   echo "no signing certificate found — ad-hoc signing"
 fi
 
+# Strip debug symbols from the app (the dSYM keeps them): they hold this Mac's
+# folder paths, which a downloaded copy should not carry.
+strip_args=(DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES)
+
 # A failed build must stop here: an older app left in build/ would otherwise be installed.
 mkdir -p build
 log=build/xcodebuild.log
 if ! xcodebuild -project Clear.xcodeproj -scheme Clear -configuration Release \
-  -derivedDataPath build/DerivedData "${sign_args[@]}" build >"$log" 2>&1; then
+  -derivedDataPath build/DerivedData "${strip_args[@]}" "${sign_args[@]}" build >"$log" 2>&1; then
   grep -E "error:" "$log" | sort -u | head -40
   echo "** BUILD FAILED ** (full log: $log)"
   exit 1
