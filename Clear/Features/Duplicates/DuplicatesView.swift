@@ -6,16 +6,18 @@ struct DuplicatesView: View {
 
     var body: some View {
         let model = app.duplicates
-        @Bindable var bindable = model
+        let preparing = model.mode == .exact ? model.exact.isIdle : model.similar.isIdle
         FixedPage(title: "중복 파일", subtitle: subtitle(model)) {
-            Button { addFolders() } label: { Label("폴더 추가", systemImage: "folder.badge.plus") }
-            if !isLoading(model) {
+            if !preparing || !model.roots.isEmpty {
+                Button { addFolders() } label: { Label("폴더 추가", systemImage: "folder.badge.plus") }
+            }
+            if !preparing && !isLoading(model) {
                 Button { model.scan() } label: { Label("스캔", systemImage: "magnifyingglass") }
                     .disabled(model.roots.isEmpty)
             }
         } content: {
             VStack(spacing: 0) {
-                FolderBar(model: model, rejected: rejected, settings: app.settingsStore)
+                FolderBar(model: model, rejected: rejected, settings: app.settingsStore, preparing: preparing)
                     .padding(.horizontal, ClearMetrics.pagePadding).padding(.vertical, Space.s + 2)
                 Divider()
                 switch model.mode {
@@ -45,45 +47,82 @@ private struct FolderBar: View {
     let model: DuplicatesModel
     let rejected: [URL]
     @Bindable var settings: SettingsStore
+    let preparing: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.s) {
                 Picker("모드", selection: Bindable(model).mode) { ForEach(DuplicatesModel.Mode.allCases) { Text($0.title).tag($0) } }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
-                Divider().frame(height: 16)
-                Text("검사할 폴더").font(ClearFont.callout).foregroundStyle(ClearColor.textSecondary)
-                if model.roots.isEmpty {
-                    Text("없음").font(ClearFont.callout).foregroundStyle(ClearColor.textTertiary)
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Space.s) {
+                Spacer()
+                if !preparing && !model.roots.isEmpty {
+                    Menu("폴더 \(model.roots.count)개") {
                         ForEach(model.roots, id: \.self) { url in
-                            HStack(spacing: Space.xs) {
-                                Text(PathUtilities.abbreviated(url.path)).font(ClearFont.callout)
-                                Button { model.removeRoot(url) } label: { Image(systemName: "xmark") }
-                                    .buttonStyle(.borderless).font(.system(size: 9, weight: .semibold))
-                                    .accessibilityLabel("\(url.lastPathComponent) 제거")
-                            }
-                            .padding(.horizontal, Space.s).padding(.vertical, 3)
-                            .background(Capsule().fill(ClearColor.elevated))
+                            Button("목록에서 제외 · \(PathUtilities.abbreviated(url.path))") { model.removeRoot(url) }
                         }
                     }
+                    .fixedSize()
                 }
-                Spacer()
                 if model.mode == .exact {
                     Stepper("최소 \(settings.settings.duplicateMinimumSizeMB)MB", value: $settings.settings.duplicateMinimumSizeMB, in: 1...1024)
                         .font(ClearFont.callout).fixedSize()
                 } else {
                     Text("유사도").font(ClearFont.callout).foregroundStyle(ClearColor.textSecondary)
-                    Slider(value: $settings.settings.similarPhotoThreshold, in: 0.15...0.6).frame(width: 120)
+                    Slider(value: $settings.settings.similarPhotoThreshold, in: 0.15...0.6).frame(width: 120).accessibilityLabel("유사도")
                         .help("왼쪽일수록 엄격하게 비교합니다")
                 }
             }
             if !rejected.isEmpty {
-                Text("홈 폴더 밖의 위치는 추가할 수 없습니다: \(rejected.map(\.path).joined(separator: ", "))")
+                Text("홈 폴더 또는 외장 볼륨 안의 폴더를 선택하세요. 제외된 위치 \(rejected.map(\.path).joined(separator: ", "))")
                     .font(ClearFont.caption).foregroundStyle(ClearColor.warning)
             }
+        }
+    }
+}
+
+private extension LoadState {
+    var isIdle: Bool {
+        if case .idle = self { return true }
+        return false
+    }
+}
+
+private struct DuplicateLocations: View {
+    let model: DuplicatesModel
+    let addFolders: () -> Void
+
+    var body: some View {
+        let exact = model.mode == .exact
+        PageBody {
+            PageHeading(title: exact ? "같은 파일 찾기" : "비슷한 사진 찾기",
+                        detail: exact ? "파일 크기와 내용을 비교합니다." : "사진의 특징을 비교해 비슷한 사진을 묶습니다.",
+                        symbol: exact ? "doc.on.doc" : "photo.on.rectangle") {
+                if model.roots.isEmpty {
+                    Button("폴더 추가…", action: addFolders).primaryButton()
+                } else {
+                    Button("스캔 시작") { model.scan() }.primaryButton()
+                }
+            }
+            PageSection(title: "검사할 폴더") {
+                if model.roots.isEmpty {
+                    DetailRow("선택한 폴더가 없습니다.", detail: "홈 폴더 또는 외장 볼륨에서 선택하세요.", symbol: "folder")
+                }
+                ForEach(Array(model.roots.enumerated()), id: \.element) { index, url in
+                    if index > 0 { RowDivider(leading: 36) }
+                    HStack(spacing: Space.m) {
+                        AppIcon(path: url.path, size: 24)
+                        Text(PathUtilities.abbreviated(url.path)).lineLimit(1).truncationMode(.middle).help(url.path)
+                        Spacer()
+                        IconButton(symbol: "minus.circle", help: "\(url.lastPathComponent) 검사 목록에서 제외") {
+                            model.removeRoot(url)
+                        }
+                    }
+                    .padding(.vertical, 10)
+                }
+            }
+            Text(exact ? "iCloud에만 있는 파일과 사진 보관함은 검사에서 제외합니다. 각 그룹에서 파일을 하나 이상 남깁니다."
+                       : "편집본과 해상도가 다른 사진도 함께 묶일 수 있습니다. 삭제할 사진은 직접 선택하세요.")
+                .font(ClearFont.callout).foregroundStyle(.secondary)
         }
     }
 }
@@ -94,22 +133,17 @@ private struct MarkBar: View {
 
     var body: some View {
         let marked = files.filter { model.marked.contains($0.0) }
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: Space.m) {
-                Menu("\(marked.count)개 선택") {
-                    if model.mode == .exact { Button("원본이 명확한 그룹만 자동 선택") { model.selectSuggested() } }
-                    Button("선택 해제") { model.marked.removeAll() }
-                }
-                .menuStyle(.borderlessButton).fixedSize()
-                Text(marked.reduce(0) { $0 + $1.1 }.formattedBytes).font(ClearFont.numeric).foregroundStyle(ClearColor.textSecondary)
-                Text("각 그룹에서 최소 한 개는 항상 남깁니다").font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
-                Spacer()
-                Button("휴지통으로 이동…") { model.requestCleanup() }.primaryButton().disabled(marked.isEmpty)
+        ActionBar {
+            Menu("\(marked.count)개 선택") {
+                if model.mode == .exact { Button("원본이 명확한 그룹만 자동 선택") { model.selectSuggested() } }
+                Button("선택 해제") { model.marked.removeAll() }
             }
-            .padding(.horizontal, Space.l).padding(.vertical, Space.s + 2)
+            .menuStyle(.borderlessButton).fixedSize()
+            Text(marked.reduce(0) { $0 + $1.1 }.formattedBytes).font(ClearFont.numeric).foregroundStyle(ClearColor.textSecondary)
+            Text("각 그룹에서 최소 한 개는 항상 남깁니다").font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
+            Spacer()
+            Button("휴지통으로 이동…") { model.requestCleanup() }.primaryButton().disabled(marked.isEmpty)
         }
-        .background(.bar)
     }
 }
 
@@ -120,11 +154,7 @@ private struct ExactResults: View {
     var body: some View {
         switch model.exact {
         case .idle:
-            EmptyStateView(symbol: "doc.on.doc", title: model.roots.isEmpty ? "검사할 폴더를 추가하세요" : "스캔할 준비가 되었습니다",
-                           message: "크기로 후보를 좁힌 뒤 SHA-256으로 내용이 같은지 확인합니다. iCloud에만 있는 파일은 내려받지 않고, 사진 보관함 내부는 검사하지 않습니다.",
-                           actionTitle: model.roots.isEmpty ? "폴더 추가" : "스캔",
-                           action: { model.roots.isEmpty ? addFolders() : model.scan() })
-                .frame(maxHeight: .infinity)
+            DuplicateLocations(model: model, addFolders: addFolders)
         case .loading(let p):
             ScanProgressView(progress: p, onCancel: { model.cancel() }).padding(ClearMetrics.pagePadding)
             Spacer()
@@ -213,11 +243,7 @@ private struct SimilarResults: View {
     var body: some View {
         switch model.similar {
         case .idle:
-            EmptyStateView(symbol: "photo.on.rectangle", title: "비슷한 사진 찾기",
-                           message: "Vision으로 사진의 특징을 비교합니다. 편집본·다른 해상도가 함께 묶일 수 있어 아무것도 자동 선택하지 않습니다.",
-                           actionTitle: model.roots.isEmpty ? "폴더 추가" : "스캔",
-                           action: { model.roots.isEmpty ? addFolders() : model.scan() })
-                .frame(maxHeight: .infinity)
+            DuplicateLocations(model: model, addFolders: addFolders)
         case .loading(let p):
             ScanProgressView(progress: p, onCancel: { model.cancel() }).padding(ClearMetrics.pagePadding)
             Spacer()

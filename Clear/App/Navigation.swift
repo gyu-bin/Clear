@@ -39,26 +39,17 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
 
     var symbol: String {
         switch self {
-        case .overview: "gauge.with.dots.needle.67percent"
-        case .smartCleanup: "sparkles"
-        case .diskExplorer: "square.grid.3x3.square"
+        case .overview: "house"
+        case .smartCleanup: "paintbrush"
+        case .diskExplorer: "chart.pie"
         case .largeFiles: "doc.text.magnifyingglass"
-        case .applications: "square.stack.3d.down.right"
+        case .applications: "square.grid.2x2"
         case .startupItems: "power"
         case .duplicates: "doc.on.doc"
         case .developer: "hammer"
         case .aiTools: "brain"
         case .history: "clock.arrow.circlepath"
         case .settings: "gearshape"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .developer: ClearColor.developer
-        case .aiTools: ClearColor.ai
-        case .duplicates: ClearColor.warning
-        default: ClearColor.accent
         }
     }
 

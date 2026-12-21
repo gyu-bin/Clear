@@ -28,7 +28,8 @@ final class StatusItemController: NSObject {
         }
         if visible, item == nil {
             let newItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-            newItem.button?.image = NSImage(systemSymbolName: "sparkles.rectangle.stack", accessibilityDescription: "Clear")
+            newItem.button?.image = NSImage(named: "ClearMenu")
+            newItem.button?.setAccessibilityLabel("Clear")
             newItem.button?.target = self
             newItem.button?.action = #selector(toggle(_:))
             item = newItem

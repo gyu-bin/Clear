@@ -7,6 +7,12 @@ struct StartupItemsView: View {
         let model = app.startup
         @Bindable var bindable = model
         FixedPage(title: "시작 항목", subtitle: model.state.value.map { "\($0.count)개 · 켜짐 \($0.filter { !$0.isDisabled }.count)개" }) {
+            Button("로그인 항목…") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .help("로그인할 때 열리는 앱 목록을 시스템 설정에서 관리합니다.")
             Button { model.load() } label: { Label("새로고침", systemImage: "arrow.clockwise") }
         } content: {
             switch model.state {
@@ -25,23 +31,19 @@ struct StartupItemsView: View {
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     if items.contains(where: \.isBroken) {
-                        TagBadge(text: "고장 \(items.filter(\.isBroken).count)개", symbol: "exclamationmark.triangle", tint: ClearColor.warning)
+                        TagBadge(text: "프로그램 없음 \(items.filter(\.isBroken).count)개", symbol: "exclamationmark.triangle", tint: ClearColor.warning)
                     }
                     Spacer()
-                    Button("로그인 시 열리는 앱…") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                    .buttonStyle(.link).font(ClearFont.callout)
-                    .help("로그인할 때 열리는 앱 목록은 macOS 시스템 설정에서 관리합니다.")
                     SearchField(prompt: "항목 검색", text: $bindable.search)
                 }
                 if let error = model.lastError {
                     Text(error).font(ClearFont.caption).foregroundStyle(ClearColor.danger)
                         .padding(.horizontal, ClearMetrics.pagePadding).padding(.vertical, Space.xs)
                 }
-                if model.visible.isEmpty {
+                if model.visible.isEmpty && !model.search.isEmpty {
+                    EmptyStateView(symbol: "magnifyingglass", title: "검색 결과가 없습니다", message: "다른 이름이나 범위로 검색하세요.")
+                        .frame(maxHeight: .infinity)
+                } else if model.visible.isEmpty {
                     EmptyStateView(symbol: "power", title: "항목이 없습니다", message: "이 범위에는 로그인·부팅 시 실행되는 항목이 없습니다.")
                         .frame(maxHeight: .infinity)
                 } else {
@@ -93,8 +95,7 @@ struct StartupItemsView: View {
             }
             .width(54)
         }
-        .tableStyle(.inset(alternatesRowBackgrounds: false))
-        .scrollContentBackground(.hidden)
+        .resultTable()
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let item = model.visible.first(where: { $0.id == id }) {
                 Button("설정 파일 Finder에서 보기") { FinderActions.reveal(item.plistPath) }
@@ -123,25 +124,20 @@ struct StartupItemsView: View {
 
     private func footer(_ model: StartupItemsModel) -> some View {
         let item = model.visible.first { $0.id == model.selection }
-        return VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: Space.m) {
-                if let item {
-                    Text(item.program.map { PathUtilities.abbreviated($0) } ?? item.label)
-                        .font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary).lineLimit(1).truncationMode(.middle)
-                } else {
-                    Text("끄기는 이 계정에만 적용되고 언제든 다시 켤 수 있습니다. 시스템 항목은 보기만 합니다.")
-                        .font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
-                }
-                Spacer()
-                Button("Finder에서 보기") { if let item { FinderActions.reveal(item.plistPath) } }
-                    .secondaryButton().disabled(item == nil)
-                Button("삭제…") { if let item { model.remove(item) } }
-                    .secondaryButton().disabled(item?.canRemove != true)
-                    .help("내 계정의 항목만 삭제할 수 있습니다(휴지통으로 이동).")
+        return ActionBar {
+            if let item {
+                Text(item.program.map { PathUtilities.abbreviated($0) } ?? item.label)
+                    .font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary).lineLimit(1).truncationMode(.middle)
+            } else {
+                Text("끄기는 이 계정에만 적용되고 언제든 다시 켤 수 있습니다. 시스템 항목은 보기만 합니다.")
+                    .font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
             }
-            .padding(.horizontal, Space.l).padding(.vertical, Space.s + 2)
+            Spacer()
+            Button("Finder에서 보기") { if let item { FinderActions.reveal(item.plistPath) } }
+                .secondaryButton().disabled(item == nil)
+            Button("삭제…") { if let item { model.remove(item) } }
+                .secondaryButton().disabled(item?.canRemove != true)
+                .help("내 계정의 항목만 삭제할 수 있습니다(휴지통으로 이동).")
         }
-        .background(.bar)
     }
 }

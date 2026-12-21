@@ -51,37 +51,33 @@ private struct LocationPicker: View {
     let choose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.m) {
-            Text("분석할 위치").font(ClearFont.sectionTitle)
-            VStack(spacing: 0) {
+        PageBody {
+            PageHeading(title: "분석할 위치", detail: "폴더를 선택하면 실제 디스크 사용량을 분석합니다.", path: "/") {
+                Button("다른 폴더 선택…", action: choose).primaryButton()
+            }
+            PageSection(title: "폴더 및 볼륨") {
                 ForEach(Array(model.quickLocations.enumerated()), id: \.element.url) { index, loc in
                     if index > 0 { RowDivider(leading: 36) }
                     Button { model.scan(loc.url) } label: {
-                        HStack(spacing: Space.s) {
-                            SymbolTile(symbol: loc.symbol)
-                            Text(loc.title).font(ClearFont.body)
-                            Text(PathUtilities.abbreviated(loc.url.path)).font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
+                        HStack(spacing: Space.m) {
+                            AppIcon(path: loc.url.path, size: 24)
+                            Text(loc.title).font(ClearFont.body.weight(.medium)).lineLimit(1)
                             Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(ClearColor.textTertiary)
+                            Text(PathUtilities.abbreviated(loc.url.path))
+                                .font(ClearFont.callout).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                            Image(systemName: "chevron.right").font(ClearFont.caption).foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, Space.s).padding(.vertical, Space.s)
+                        .padding(.vertical, 10)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .hoverHighlight()
                 }
             }
-            .panel(padding: Space.xs)
-            HStack {
-                Text("크기는 디스크에 실제로 할당된 공간 기준입니다. 외장 드라이브는 선택했을 때만 스캔합니다. 이 화면은 파일을 삭제하지 않습니다.")
-                    .font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
-                Spacer()
-                Button("다른 폴더 선택…", action: choose).secondaryButton()
-            }
+            Text("외장 드라이브는 선택할 때만 분석합니다. 분석 중에는 파일을 삭제하지 않습니다.")
+                .font(ClearFont.callout).foregroundStyle(.secondary)
         }
-        .padding(ClearMetrics.pagePadding)
-        .frame(maxWidth: 640)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -328,8 +324,7 @@ private struct FileTable: View {
                     }
                     .width(min: 64, ideal: 80)
                 }
-                .tableStyle(.inset(alternatesRowBackgrounds: false))
-                .scrollContentBackground(.hidden)
+                .resultTable()
                 .contextMenu(forSelectionType: LargeFileEntry.ID.self) { ids in
                     if let id = ids.first {
                         Button("Finder에서 보기") { FinderActions.reveal(id) }

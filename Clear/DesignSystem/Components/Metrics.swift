@@ -46,21 +46,41 @@ struct CapacityBar: View {
     let segments: [CapacitySegment]
     let total: Int64
     var height: CGFloat = 8
+    /// Historical category values can exceed live usage. Fit them to the
+    /// current used fraction without changing the measurements in the legend.
+    var used: Int64?
+    var highlighted: String?
+    var hover: ((String?) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
-            HStack(spacing: 1) {
+            // Separators are drawn inside each segment so the widths still add up.
+            let measured = segments.reduce(0.0) { $0 + Double($1.bytes) }
+            let fraction = min(1, max(0, (used.map(Double.init) ?? measured) / max(1, Double(total))))
+            let scale = geo.size.width * fraction / max(1, measured)
+            HStack(spacing: 0) {
                 ForEach(segments) { seg in
-                    let fraction = total > 0 ? CGFloat(Double(seg.bytes) / Double(total)) : 0
                     Rectangle().fill(seg.color)
-                        .frame(width: max(seg.bytes > 0 ? 2 : 0, geo.size.width * fraction))
+                        .opacity(highlighted == nil || highlighted == seg.id ? 1 : 0.45)
+                        .overlay(alignment: .trailing) {
+                            if segments.count > 1 {
+                                Rectangle().fill(ClearColor.background).frame(width: 1)
+                            }
+                        }
+                        .frame(width: max(0, CGFloat(seg.bytes) * scale))
+                        .clipped()
+                        .help("\(seg.title)  \(seg.bytes.formattedBytes)")
+                        .onHover { inside in
+                            if inside { hover?(seg.id) }
+                            else if highlighted == seg.id { hover?(nil) }
+                        }
                 }
                 Spacer(minLength: 0)
             }
             .frame(width: geo.size.width, alignment: .leading)
             .background(ClearColor.track)
-            .clipShape(RoundedRectangle(cornerRadius: height / 2, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: min(5, height / 2), style: .continuous))
             .animation(Motion.gentle(reduceMotion), value: segments)
         }
         .frame(height: height)

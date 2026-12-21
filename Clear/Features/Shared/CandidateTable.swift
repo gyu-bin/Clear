@@ -28,52 +28,72 @@ struct CandidateTable: View {
         VStack(spacing: 0) {
             SelectAllBar(candidates: candidates, checked: $checked)
             Divider()
-            table
+            GeometryReader { proxy in table(width: proxy.size.width) }
         }
     }
 
-    private var table: some View {
-        Table(rows, selection: $focused, sortOrder: $sortOrder) {
-            TableColumn("") { (c: CleanupCandidate) in
-                Toggle("", isOn: Binding(
-                    get: { checked.contains(c.id) },
-                    set: { on in if on { checked.insert(c.id) } else { checked.remove(c.id) } }))
-                    .toggleStyle(.checkbox).labelsHidden()
-                    .disabled(!c.risk.isSelectable)
-                    .accessibilityLabel("\(c.title) 선택")
-            }
-            .width(18)
-
-            TableColumn("이름", value: \.title) { (c: CleanupCandidate) in
-                CandidateNameCell(candidate: c)
-            }
-            .width(min: 160, ideal: 300)
-
-            TableColumn("크기", value: \.estimatedBytes) { (c: CleanupCandidate) in
-                Text(c.estimatedBytes.formattedBytes).font(ClearFont.numeric)
-                    .foregroundStyle(c.risk == .blocked ? ClearColor.textTertiary : ClearColor.textPrimary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .width(min: 60, ideal: 76)
-
-            TableColumn("위험도", value: \.riskRank) { (c: CleanupCandidate) in
-                RiskBadge(risk: c.risk)
-            }
-            .width(min: 64, ideal: 80)
-
-            TableColumn("종류", value: \.categoryTitle) { (c: CleanupCandidate) in
-                Text(c.categoryTitle).foregroundStyle(ClearColor.textSecondary).lineLimit(1)
-            }
-            .width(min: 60, ideal: 100)
-
-            TableColumn("수정일", value: \.sortDate) { (c: CleanupCandidate) in
-                Text(c.lastModified.map { $0.formatted(.relative(presentation: .named)) } ?? "—")
-                    .foregroundStyle(ClearColor.textSecondary).lineLimit(1)
-            }
-            .width(min: 60, ideal: 84)
+    @TableColumnBuilder<CleanupCandidate, KeyPathComparator<CleanupCandidate>>
+    private var mainColumns: some TableColumnContent<CleanupCandidate, KeyPathComparator<CleanupCandidate>> {
+        TableColumn("") { (c: CleanupCandidate) in
+            Toggle("", isOn: Binding(
+                get: { checked.contains(c.id) },
+                set: { on in if on { checked.insert(c.id) } else { checked.remove(c.id) } }))
+                .toggleStyle(.checkbox).labelsHidden()
+                .disabled(!c.risk.isSelectable)
+                .accessibilityLabel("\(c.title) 선택")
         }
-        .tableStyle(.inset(alternatesRowBackgrounds: false))
-        .scrollContentBackground(.hidden)
+        .width(18)
+
+        TableColumn("이름", value: \.title) { (c: CleanupCandidate) in
+            CandidateNameCell(candidate: c)
+        }
+        .width(min: 76, ideal: 94)
+
+        TableColumn("크기", value: \.estimatedBytes) { (c: CleanupCandidate) in
+            Text(c.estimatedBytes.formattedBytes).font(ClearFont.numeric)
+                .foregroundStyle(c.risk == .blocked ? ClearColor.textTertiary : ClearColor.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .width(min: 60, ideal: 62, max: 96)
+
+        TableColumn("위험도", value: \.riskRank) { (c: CleanupCandidate) in
+            RiskBadge(risk: c.risk)
+        }
+        .width(min: 60, ideal: 60, max: 90)
+    }
+
+    @TableColumnBuilder<CleanupCandidate, KeyPathComparator<CleanupCandidate>>
+    private var dateColumn: some TableColumnContent<CleanupCandidate, KeyPathComparator<CleanupCandidate>> {
+        TableColumn("수정일", value: \.sortDate) { (c: CleanupCandidate) in
+            Text(c.lastModified.map { $0.formatted(.relative(presentation: .named)) } ?? "—")
+                .foregroundStyle(ClearColor.textSecondary).lineLimit(1)
+        }
+        .width(min: 60, ideal: 84)
+    }
+
+    private func table(width: CGFloat) -> some View {
+        // Separate table builders keep conditional columns compatible with macOS 14.0.
+        Group {
+            if showsCategory && width >= 580 {
+                Table(rows, selection: $focused, sortOrder: $sortOrder) {
+                    mainColumns
+                    TableColumn("종류", value: \.categoryTitle) { (c: CleanupCandidate) in
+                        Text(c.categoryTitle).foregroundStyle(ClearColor.textSecondary).lineLimit(1)
+                    }
+                    .width(min: 60, ideal: 100)
+
+                    dateColumn
+                }
+            } else if width >= 460 {
+                Table(rows, selection: $focused, sortOrder: $sortOrder) {
+                    mainColumns
+                    dateColumn
+                }
+            } else {
+                Table(rows, selection: $focused, sortOrder: $sortOrder) { mainColumns }
+            }
+        }
+        .resultTable()
         .contextMenu(forSelectionType: CleanupCandidate.ID.self) { ids in
             if let id = ids.first, let path = candidates.first(where: { $0.id == id })?.path {
                 Button("Finder에서 보기") { FinderActions.reveal(path) }
@@ -169,6 +189,7 @@ struct CandidateInspector: View {
                 }
                 detail("크기") {
                     Grid(alignment: .leading, horizontalSpacing: Space.m, verticalSpacing: Space.xs) {
+                        row("종류", candidate.categoryTitle)
                         row("디스크 할당", candidate.size.allocated.formattedBytes)
                         row("논리 크기", candidate.size.logical.formattedBytes)
                         if candidate.size.itemCount > 1 { row("파일", "\(candidate.size.fileCount.formatted())개") }
@@ -222,31 +243,25 @@ struct CleanupActionBar: View {
     private var selected: [CleanupCandidate] { candidates.filter { checked.contains($0.id) && $0.risk.isSelectable } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: Space.m) {
-                Menu {
-                    Button("안전 항목만 선택") { checked = Set(candidates.filter(\.isDefaultSelected).map(\.id)) }
-                    Button("선택 가능한 항목 모두 선택") { checked = Set(candidates.filter { $0.risk.isSelectable }.map(\.id)) }
-                    Divider()
-                    Button("선택 해제") { checked.removeAll() }
-                } label: {
-                    Text("\(selected.count)개 선택")
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                Text(selected.reduce(0) { $0 + $1.estimatedBytes }.formattedBytes)
-                    .font(ClearFont.numeric).foregroundStyle(ClearColor.textSecondary)
-                Spacer()
-                Button(actionTitle, action: onClean)
-                    .primaryButton()
-                    .disabled(selected.isEmpty)
-                    .keyboardShortcut(.return, modifiers: [.command])
+        ActionBar {
+            Menu {
+                Button("안전 항목만 선택") { checked = Set(candidates.filter(\.isDefaultSelected).map(\.id)) }
+                Button("선택 가능한 항목 모두 선택") { checked = Set(candidates.filter { $0.risk.isSelectable }.map(\.id)) }
+                Divider()
+                Button("선택 해제") { checked.removeAll() }
+            } label: {
+                Text("\(selected.count)개 선택")
             }
-            .padding(.horizontal, Space.l)
-            .padding(.vertical, Space.s + 2)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            Text(selected.reduce(0) { $0 + $1.estimatedBytes }.formattedBytes)
+                .font(ClearFont.numeric).foregroundStyle(ClearColor.textSecondary)
+            Spacer()
+            Button(actionTitle, action: onClean)
+                .primaryButton()
+                .disabled(selected.isEmpty)
+                .keyboardShortcut(.return, modifiers: [.command])
         }
-        .background(.bar)
     }
 }
 
@@ -260,20 +275,30 @@ struct DetailPane<Pane: View>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        HStack(spacing: 0) {
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if isPresented {
-                Divider()
-                pane()
-                    .frame(width: 290)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .overlay(alignment: .topTrailing) {
-                        IconButton(symbol: "xmark", help: "닫기", action: onClose)
-                            .keyboardShortcut(.cancelAction)
-                            .padding(Space.s)
+        GeometryReader { proxy in
+            let inline = proxy.size.width >= 890
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.trailing, isPresented && inline ? 291 : 0)
+                .overlay(alignment: .trailing) {
+                    if isPresented {
+                        HStack(spacing: 0) {
+                            Divider()
+                            pane()
+                                .frame(width: 290)
+                                .frame(maxHeight: .infinity, alignment: .top)
+                                .overlay(alignment: .topTrailing) {
+                                    IconButton(symbol: "xmark", help: "닫기", action: onClose)
+                                        .keyboardShortcut(.cancelAction)
+                                        .padding(Space.s)
+                                }
+                        }
+                        .background(ClearColor.background)
+                        .shadow(color: .black.opacity(inline ? 0 : 0.1), radius: 10)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
+                }
+                .clipped()
         }
         .animation(Motion.standard(reduceMotion), value: isPresented)
     }

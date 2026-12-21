@@ -67,7 +67,7 @@ struct JunkDetailView: View {
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
             }
-            .frame(width: 280)
+            .frame(minWidth: 205, idealWidth: 244, maxWidth: 268)
             Divider()
 
             // Right: items of the chosen type
@@ -90,7 +90,7 @@ struct JunkDetailView: View {
                     }
                     VStack(alignment: .leading, spacing: Space.s) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(current.title).font(ClearFont.pageTitle).lineLimit(1)
+                            Text(current.title).font(ClearFont.sectionTitle).lineLimit(1).help(current.title)
                             Spacer(minLength: Space.m)
                             Menu(sortOrder.rawValue) {
                                 ForEach(SortOrder.allCases, id: \.self) { order in Button(order.rawValue) { sortOrder = order } }
@@ -101,7 +101,7 @@ struct JunkDetailView: View {
                         // Two lines at most: a text that insists on its full height makes the
                         // page taller than the window while SwiftUI probes narrow widths.
                         Text(current.explanation).font(ClearFont.callout).foregroundStyle(ClearColor.textSecondary)
-                            .lineLimit(2)
+                            .lineLimit(2).help(current.explanation)
                         HStack(spacing: Space.m) {
                             Button(allShown ? "전체 해제" : "전체 선택") {
                                 if allShown { model.junkSelection.subtract(shown) } else { model.junkSelection.formUnion(shown) }
@@ -144,29 +144,18 @@ struct JunkDetailView: View {
 
     private func bottomBar(_ all: [CleanupCandidate]) -> some View {
         let selected = all.filter { model.junkSelection.contains($0.id) && $0.risk.isSelectable }
-        return VStack(spacing: 0) {
-            Divider()
-            HStack(alignment: .firstTextBaseline, spacing: Space.l) {
-                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                    ByteFigure(bytes: selected.reduce(0) { $0 + $1.estimatedBytes }, font: ClearFont.figure)
-                    Text("선택").font(ClearFont.caption).foregroundStyle(ClearColor.textSecondary)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                    Text(size(all).formattedBytes).font(ClearFont.figureSmall).foregroundStyle(ClearColor.textTertiary)
-                    Text("전체").font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
-                }
-                Spacer()
-                Button("정리…") {
-                    model.cleanup.review(title: "스마트 청소", candidates: selected)
-                }
-                .primaryButton(large: true)
-                .frame(minWidth: 140)
-                .disabled(selected.isEmpty || model.cleanup.isRunning)
-                .keyboardShortcut(.return, modifiers: [.command])
+        return ActionBar {
+            Text("\(selected.count)개 선택").font(ClearFont.callout)
+            Text("전체 \(size(all).formattedBytes)").font(ClearFont.numericSmall).foregroundStyle(.secondary)
+            Spacer()
+            ByteFigure(bytes: selected.reduce(0) { $0 + $1.estimatedBytes }, font: ClearFont.figureSmall)
+            Button("정리…") {
+                model.cleanup.review(title: "스마트 청소", candidates: selected)
             }
-            .padding(.horizontal, Space.xl).padding(.vertical, Space.m)
+            .primaryButton()
+            .disabled(selected.isEmpty || model.cleanup.isRunning)
+            .keyboardShortcut(.return, modifiers: [.command])
         }
-        .background(.bar)
     }
 }
 

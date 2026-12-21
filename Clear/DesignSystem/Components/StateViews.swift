@@ -1,26 +1,32 @@
 import SwiftUI
 
-/// Compact empty state: small symbol, one line of title, one short message.
+/// Scan entry points have a prominent action. Inline results stay compact.
 struct EmptyStateView: View {
     let symbol: String
     let title: String
     let message: String
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
-    var tint: Color? = nil
 
     var body: some View {
-        VStack(spacing: Space.s) {
-            Image(systemName: symbol).font(.system(size: 26, weight: .light)).foregroundStyle(ClearColor.textTertiary)
-                .padding(.bottom, Space.xs)
-            Text(title).font(ClearFont.headline).foregroundStyle(ClearColor.textPrimary)
-            Text(message).font(ClearFont.callout).foregroundStyle(ClearColor.textSecondary)
-                .multilineTextAlignment(.center).frame(maxWidth: 360)
+        let entry = actionTitle != nil && action != nil
+        VStack(spacing: entry ? Space.m : Space.s) {
+            Image(systemName: symbol)
+                .font(.system(size: entry ? 36 : 24, weight: .regular))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.secondary)
+                .padding(entry ? Space.m : Space.xs)
+                .accessibilityHidden(true)
+            Text(title).font(entry ? .title3.weight(.semibold) : ClearFont.headline)
+                .multilineTextAlignment(.center)
+            Text(message).font(entry ? ClearFont.body : ClearFont.callout).foregroundStyle(ClearColor.textSecondary)
+                .lineSpacing(3).multilineTextAlignment(.center).frame(maxWidth: 370)
             if let actionTitle, let action {
                 Button(actionTitle, action: action).primaryButton().padding(.top, Space.xs)
             }
         }
-        .padding(.vertical, Space.xxl)
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, entry ? Space.xxl : Space.l)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
     }
@@ -61,12 +67,12 @@ struct ScanProgressView: View {
             Group {
                 if let fraction = progress.fraction { ProgressView(value: fraction) } else { ProgressView().progressViewStyle(.linear) }
             }
-            .tint(ClearColor.accentBright)
+            .tint(tint ?? ClearColor.accentBright)
             Text(progress.detail.isEmpty ? " " : progress.detail).font(ClearFont.mono).foregroundStyle(ClearColor.textTertiary)
                 .lineLimit(1).truncationMode(.middle)
         }
         .padding(.vertical, Space.s)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 

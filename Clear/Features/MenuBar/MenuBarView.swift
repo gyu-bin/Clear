@@ -7,17 +7,20 @@ struct MenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             if let volume = model.volume {
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(volume.availableForImportantUsage.formattedBytes).font(ClearFont.figure)
-                        Text("사용 가능").font(ClearFont.callout).foregroundStyle(ClearColor.textSecondary)
+                VStack(alignment: .leading, spacing: Space.s) {
+                    HStack(spacing: Space.s) {
+                        AppIcon(path: "/", size: 36)
+                        VStack(alignment: .leading, spacing: Space.xxs) {
+                            Text(volume.name).font(ClearFont.headline).lineLimit(1)
+                            Text("\(volume.availableForImportantUsage.formattedBytes) 사용 가능 · 전체 \(volume.totalCapacity.formattedBytes)")
+                                .font(ClearFont.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
                         Spacer()
                         if model.general.isLoading { ProgressView().controlSize(.small) }
                     }
                     CapacityBar(segments: [CapacitySegment(id: "used", title: "사용 중", bytes: volume.used,
-                                                           color: volume.usedFraction > 0.9 ? ClearColor.danger : ClearColor.textSecondary.opacity(0.6))],
+                                                           color: volume.usedFraction > 0.9 ? ClearColor.danger : ClearColor.accentBright)],
                                 total: volume.totalCapacity, height: 6)
-                    Text("\(volume.name) · 전체 \(volume.totalCapacity.formattedBytes)").font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
                 }
             }
             Divider()

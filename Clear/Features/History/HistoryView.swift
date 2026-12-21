@@ -29,12 +29,21 @@ struct HistoryView: View {
                     EmptyStateView(symbol: "clock", title: "정리 기록이 없습니다", message: "정리를 실행하면 항목별 결과가 이 Mac에만 기록됩니다.")
                         .frame(maxHeight: .infinity)
                 } else {
+                    HStack(spacing: Space.s) {
+                        Text("확보한 공간").font(ClearFont.headline)
+                        Text(records.reduce(Int64(0)) { $0 + $1.removedBytes }.formattedBytes)
+                            .font(ClearFont.numeric)
+                        Spacer()
+                        Text("휴지통으로 이동한 파일은 제외됩니다.").font(ClearFont.callout).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, ClearMetrics.pagePadding).padding(.vertical, Space.m)
+                    Divider()
                     let rows = records.map(HistoryRow.init).sorted(using: sortOrder)
                     Table(rows, selection: $selection, sortOrder: $sortOrder) {
-                        TableColumn("날짜", value: \.date) { r in Text(r.date.formatted(date: .abbreviated, time: .shortened)) }
-                            .width(min: 120, ideal: 150)
+                        TableColumn("날짜", value: \.date) { r in Text(r.date.formatted(date: .numeric, time: .shortened)).font(ClearFont.numericSmall).help(r.date.formatted(date: .complete, time: .shortened)) }
+                            .width(min: 132, ideal: 165)
                         TableColumn("작업", value: \.title) { r in Text(r.title).lineLimit(1) }
-                            .width(min: 120, ideal: 200)
+                            .width(min: 95, ideal: 175)
                         TableColumn("결과", value: \.failures) { r in
                             HStack(spacing: Space.xs) {
                                 Circle().fill(r.report.failed.isEmpty && !r.report.wasCancelled ? ClearColor.success : ClearColor.warning).frame(width: 6, height: 6)
@@ -48,8 +57,7 @@ struct HistoryView: View {
                         }
                         .width(min: 70, ideal: 90)
                     }
-                    .tableStyle(.inset(alternatesRowBackgrounds: false))
-                    .scrollContentBackground(.hidden)
+                    .resultTable()
                 }
             }
         }

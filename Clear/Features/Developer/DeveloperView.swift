@@ -16,7 +16,7 @@ struct DeveloperView: View {
             if model.settings.developerModeEnabled {
                 if tab == .tools {
                     if !model.developer.isLoading && model.developer.value != nil {
-                        Button { model.scanDeveloper() } label: { Label(model.developer.value == nil ? "스캔" : "다시 스캔", systemImage: "arrow.clockwise") }
+                        Button { model.scanDeveloper() } label: { Label("다시 스캔", systemImage: "arrow.clockwise") }
                     }
                 } else {
                     Button { addProjects() } label: { Label("프로젝트 추가", systemImage: "plus") }
@@ -58,10 +58,7 @@ struct DeveloperView: View {
         @Bindable var model = model
         switch model.developer {
         case .idle:
-            EmptyStateView(symbol: "hammer", title: "개발 도구를 분석하지 않았습니다",
-                           message: "Xcode·npm·Gradle 등의 캐시를 찾습니다. Homebrew와 Docker는 공식 명령의 결과를 먼저 보여 줍니다.",
-                           actionTitle: "스캔") { model.scanDeveloper() }
-                .frame(maxHeight: .infinity)
+            ToolScanStart(kind: .developer) { model.scanDeveloper() }
         case .loading(let p):
             ScanProgressView(progress: p, onCancel: { model.cancel("developer") }).padding(ClearMetrics.pagePadding)
         case .failed(let e):
@@ -80,10 +77,18 @@ private struct ProjectsView: View {
     var body: some View {
         let folders = model.allProjectFolders
         if folders.isEmpty {
-            EmptyStateView(symbol: "folder.badge.plus", title: "등록된 프로젝트가 없습니다",
-                           message: "프로젝트 폴더를 추가하면 소스·의존성·빌드 산출물·캐시를 나눠 보여 줍니다. 소스, .git, 환경 변수·키 파일은 정리 대상이 되지 않습니다.",
-                           actionTitle: "프로젝트 추가", action: addProjects)
-                .frame(maxHeight: .infinity)
+            PageBody {
+                PageHeading(title: "프로젝트 폴더", detail: "등록한 폴더에서 빌드 결과물과 의존성을 분석합니다.", symbol: "folder") {
+                    Button("프로젝트 추가…", action: addProjects).primaryButton()
+                }
+                PageSection(title: "분석 범위") {
+                    DetailRow("빌드 결과물 및 캐시", detail: "빌드 정리에서 검토할 수 있습니다.", symbol: "hammer")
+                    RowDivider(leading: 36)
+                    DetailRow("의존성", detail: "직접 선택한 항목만 정리합니다.", symbol: "shippingbox")
+                    RowDivider(leading: 36)
+                    DetailRow("소스 코드 및 키 파일", detail: "정리 대상에서 제외합니다.", symbol: "lock")
+                }
+            }
         } else {
             let current = folders.first { $0.path == selectedPath } ?? folders[0]
             HStack(spacing: 0) {
@@ -197,7 +202,9 @@ private struct ProjectDetail: View {
                 MetricView(title: "정리 후보", value: report.cleanable.formattedBytes)
             }
             CapacityBar(segments: segments, total: total)
-            HStack(spacing: Space.l) { ForEach(segments) { LegendItem(segment: $0) } }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], spacing: Space.s) {
+                ForEach(segments) { LegendItem(segment: $0) }
+            }
             ForEach(report.notes, id: \.self) { Text($0).font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary) }
         }
         .padding(.horizontal, Space.xl).padding(.vertical, Space.m)
@@ -206,23 +213,18 @@ private struct ProjectDetail: View {
     private func actionBar(_ report: ProjectReport) -> some View {
         @Bindable var model = model
         let buildItems = report.candidates.filter { $0.category == .projectBuild && $0.risk != .blocked }
-        return VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: Space.m) {
-                Text("빌드 정리는 빌드 산출물과 캐시만 대상으로 합니다. 의존성은 직접 선택하세요.")
-                    .font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
-                Spacer()
-                Button("선택 항목 정리…") {
-                    model.cleanup.review(title: "\(folder.name) 정리", candidates: report.candidates.filter { model.projectSelection.contains($0.id) })
-                }
-                .secondaryButton()
-                .disabled(!report.candidates.contains { model.projectSelection.contains($0.id) })
-                Button("빌드 정리…") { model.cleanup.review(title: "\(folder.name) 빌드 정리", candidates: buildItems) }
-                    .primaryButton()
-                    .disabled(buildItems.isEmpty)
+        return ActionBar {
+            Text("빌드 정리는 빌드 결과물과 캐시만 포함합니다.")
+                .font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
+            Spacer()
+            Button("선택 항목 정리…") {
+                model.cleanup.review(title: "\(folder.name) 정리", candidates: report.candidates.filter { model.projectSelection.contains($0.id) })
             }
-            .padding(.horizontal, Space.l).padding(.vertical, Space.s + 2)
+            .secondaryButton()
+            .disabled(!report.candidates.contains { model.projectSelection.contains($0.id) })
+            Button("빌드 정리…") { model.cleanup.review(title: "\(folder.name) 빌드 정리", candidates: buildItems) }
+                .primaryButton()
+                .disabled(buildItems.isEmpty)
         }
-        .background(.bar)
     }
 }

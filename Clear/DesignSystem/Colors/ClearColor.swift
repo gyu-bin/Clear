@@ -1,31 +1,25 @@
 import AppKit
 import SwiftUI
 
-/// Design tokens.
-///
-/// Text and separators use the system label colors so contrast follows the
-/// appearance and the "Increase contrast" setting automatically. Surfaces are a
-/// calm charcoal in dark mode and white / light gray in light mode. The accent
-/// (teal, from the asset catalog) is reserved for primary buttons and selection;
-/// `accentBright` is the lighter mint used for data marks such as capacity bars.
+/// Native window and label colors follow the user's macOS appearance.
 enum ClearColor {
     // Surfaces
-    static let background = dynamic(dark: 0x1B1C1F, light: 0xFFFFFF, darkHC: 0x111214, lightHC: 0xFFFFFF)
-    static let surface = dynamic(dark: 0x232428, light: 0xF5F5F7, darkHC: 0x1C1D20, lightHC: 0xF0F0F2)
-    static let elevated = dynamic(dark: 0x2C2D32, light: 0xEBEBEE, darkHC: 0x34353B, lightHC: 0xE2E2E6)
+    static let background = Color(nsColor: .windowBackgroundColor)
+    static let surface = Color(nsColor: .controlBackgroundColor)
+    static let elevated = Color(nsColor: .quaternaryLabelColor)
     static let hover = dynamic(dark: 0xFFFFFF, light: 0x000000, alphaDark: 0.05, alphaLight: 0.04, alphaHC: 0.10)
     static let track = dynamic(dark: 0xFFFFFF, light: 0x000000, alphaDark: 0.09, alphaLight: 0.08, alphaHC: 0.2)
 
     // Text & lines (system, appearance- and contrast-aware)
     static let textPrimary = Color(nsColor: .labelColor)
     static let textSecondary = Color(nsColor: .secondaryLabelColor)
-    static let textTertiary = Color(nsColor: .tertiaryLabelColor)
+    static let textTertiary = dynamic(dark: 0xA4AFBB, light: 0x606C79, darkHC: 0xDFE6EF, lightHC: 0x343F49)
     static let separator = Color(nsColor: .separatorColor)
     static let stroke = separator
 
     // Accent
     static let accent = Color.accentColor
-    static let accentBright = dynamic(dark: 0x7ED5D2, light: 0x1F8582, darkHC: 0xA4ECE9, lightHC: 0x0E5F5D)
+    static let accentBright = dynamic(dark: 0x7ED5D2, light: 0x087572, darkHC: 0xA4ECE9, lightHC: 0x0E5F5D)
     static let accentDeep = accent
     static let developer = dynamic(dark: 0xB7A2E6, light: 0x6F52C2)
     static let ai = dynamic(dark: 0x92B3EE, light: 0x3A62BE)

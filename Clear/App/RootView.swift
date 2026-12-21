@@ -46,7 +46,7 @@ struct RootView: View {
     }
 }
 
-/// Native source-list sidebar. Groups are separated by spacing, not labels.
+/// Keep native source-list selection and keyboard navigation.
 struct SidebarView: View {
     @Binding var selection: SidebarItem?
     @Environment(\.appModel) private var model
@@ -54,11 +54,15 @@ struct SidebarView: View {
     var body: some View {
         List(selection: $selection) {
             Section { ForEach(SidebarItem.primary) { row($0) } }
-            Section { ForEach(SidebarItem.tools) { row($0) } }
-            Section { ForEach(SidebarItem.other) { row($0) } }
+            Section { ForEach(SidebarItem.tools) { row($0) } } header: { sectionTitle("도구") }
+            Section { ForEach(SidebarItem.other) { row($0) } } header: { sectionTitle("관리") }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) { storageFooter }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title).font(ClearFont.captionEmphasis).foregroundStyle(ClearColor.textTertiary)
     }
 
     private func row(_ item: SidebarItem) -> some View {
@@ -100,15 +104,22 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private var storageFooter: some View {
-        if let volume = model.volume {
+        if selection != .overview, let volume = model.volume {
             VStack(alignment: .leading, spacing: Space.xs + 2) {
-                ProgressView(value: volume.usedFraction)
-                    .tint(volume.usedFraction > 0.9 ? ClearColor.danger : ClearColor.textSecondary)
-                    .controlSize(.small)
+                HStack {
+                    Label(volume.name, systemImage: "internaldrive").lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(volume.usedFraction, format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit()
+                }
+                .font(ClearFont.callout.weight(.medium))
+                CapacityBar(segments: [CapacitySegment(id: "used", title: "사용 중", bytes: volume.used,
+                                                       color: volume.usedFraction > 0.9 ? ClearColor.danger : ClearColor.accentBright)],
+                            total: volume.totalCapacity, height: 5)
                 Text("\(volume.availableForImportantUsage.formattedBytes) 사용 가능")
                     .font(ClearFont.caption.monospacedDigit()).foregroundStyle(ClearColor.textSecondary)
             }
-            .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+            .padding(.horizontal, Space.l).padding(.vertical, Space.l)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(volume.name) \(volume.availableForImportantUsage.formattedBytes) 사용 가능")
         }

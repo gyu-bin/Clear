@@ -34,7 +34,7 @@ struct ApplicationsView: View {
             case .loaded(let apps, _):
                 ControlBar {
                     SearchField(prompt: "앱 검색", text: $bindable.search)
-                    Spacer()
+                    Spacer(minLength: 0)
                     if model.measuring {
                         ProgressView().controlSize(.small)
                         Text("크기 계산 중").font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
@@ -42,7 +42,7 @@ struct ApplicationsView: View {
                 }
                 HStack(spacing: 0) {
                     appTable(apps, model: model)
-                        .frame(width: 380)
+                        .frame(minWidth: 320, idealWidth: 355, maxWidth: 395)
                     Divider()
                     Group {
                         if let selected = model.selectedApp {
@@ -71,7 +71,7 @@ struct ApplicationsView: View {
             TableColumn("이름", value: \.name) { (row: AppRowData) in
                 HStack(spacing: Space.s) {
                     AppIcon(path: row.app.info.path, size: 20)
-                    Text(row.name).lineLimit(1)
+                    Text(row.name).lineLimit(1).help(row.name)
                     if let id = row.app.info.bundleIdentifier, running.contains(id) {
                         Circle().fill(ClearColor.warning).frame(width: 6, height: 6).help("실행 중")
                     }
@@ -90,8 +90,12 @@ struct ApplicationsView: View {
             }
             .width(min: 56, ideal: 68)
         }
-        .tableStyle(.inset(alternatesRowBackgrounds: false))
-        .scrollContentBackground(.hidden)
+        .resultTable()
+        .overlay {
+            if rows.isEmpty {
+                EmptyStateView(symbol: "magnifyingglass", title: "표시할 앱이 없습니다", message: "검색어를 확인하세요.")
+            }
+        }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first { Button("Finder에서 보기") { FinderActions.reveal(id) } }
         } primaryAction: { ids in
@@ -105,19 +109,6 @@ struct ApplicationsView: View {
             applyingSort = true
             sortOrder = [KeyPathComparator(\AppRowData.size, order: .reverse)]
         }
-    }
-}
-
-/// Finder icon for a path.
-struct AppIcon: View {
-    let path: String
-    var size: CGFloat = 32
-
-    var body: some View {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: path))
-            .resizable().interpolation(.high)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
     }
 }
 
@@ -135,7 +126,7 @@ private struct AppDetail: View {
                 HStack(spacing: Space.m) {
                     AppIcon(path: app.info.path, size: 44)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(app.info.name).font(ClearFont.pageTitle)
+                        Text(app.info.name).font(ClearFont.pageTitle).lineLimit(1).help(app.info.name)
                         Text([app.info.bundleIdentifier ?? "번들 ID 없음", app.info.version.map { "v\($0)" }, app.isAppStore ? "App Store" : nil]
                                 .compactMap { $0 }.joined(separator: " · "))
                             .font(ClearFont.callout).foregroundStyle(ClearColor.textSecondary).textSelection(.enabled).lineLimit(1)
@@ -143,20 +134,25 @@ private struct AppDetail: View {
                     Spacer()
                     IconButton(symbol: "magnifyingglass", help: "Finder에서 보기") { FinderActions.reveal(app.info.path) }
                 }
-                HStack(spacing: Space.xxl) {
-                    MetricView(title: "앱 크기", value: model.sizes[app.id]?.allocated.formattedBytes ?? "계산 중")
-                    MetricView(title: "관련 파일", value: (related?.value ?? []).reduce(0) { $0 + $1.estimatedBytes }.formattedBytes,
-                               detail: related?.value.map { "\($0.count)곳" })
-                    MetricView(title: "마지막 사용", value: app.lastUsed?.formatted(date: .abbreviated, time: .omitted) ?? "알 수 없음")
+                VStack(spacing: Space.s) {
+                    LabeledContent("앱 크기", value: model.sizes[app.id]?.allocated.formattedBytes ?? "계산 중")
+                    LabeledContent("관련 파일", value: related?.value.map { files in
+                        "\(files.count)곳 · \(files.reduce(0) { $0 + $1.estimatedBytes }.formattedBytes)"
+                    } ?? "—")
+                    LabeledContent("마지막 사용", value: app.lastUsed?.formatted(date: .numeric, time: .omitted) ?? "알 수 없음")
                 }
+                .font(ClearFont.callout.monospacedDigit())
                 if let reason = app.uninstallBlockReason {
                     Label(reason, systemImage: "lock").font(ClearFont.callout).foregroundStyle(ClearColor.textSecondary)
                 } else if isRunning {
                     Label("실행 중입니다. 종료한 뒤 제거할 수 있습니다.", systemImage: "exclamationmark.circle")
                         .font(ClearFont.callout).foregroundStyle(ClearColor.warning)
+                } else {
+                    Label("제거한 항목은 휴지통으로 이동합니다.", systemImage: "trash")
+                        .font(ClearFont.callout).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, Space.xl).padding(.vertical, Space.m)
+            .padding(Space.l)
             Divider()
             switch related {
             case .loaded(let files, _):
@@ -173,22 +169,16 @@ private struct AppDetail: View {
                 ScanProgressView(progress: ScanProgress(phase: "관련 파일 찾는 중")).padding(Space.xl)
                 Spacer()
             }
-            VStack(spacing: 0) {
-                Divider()
-                HStack(spacing: Space.m) {
-                    Text("모든 제거는 휴지통으로 이동합니다").font(ClearFont.caption).foregroundStyle(ClearColor.textTertiary)
-                    Spacer()
-                    Button("관련 파일만 정리…") { model.removeRelatedOnly(app) }
-                        .secondaryButton()
-                        .disabled((related?.value ?? []).allSatisfy { !model.relatedSelection.contains($0.id) })
-                    Button("앱 제거…") { model.uninstall(app) }
-                        .destructiveButton()
-                        .disabled(!app.canUninstall || isRunning || model.bundleCandidates[app.id] == nil)
-                        .help("앱 번들과 선택한 관련 파일을 휴지통으로 이동합니다. 실행 전 확인 화면이 표시됩니다.")
-                }
-                .padding(.horizontal, Space.l).padding(.vertical, Space.s + 2)
+            ActionBar {
+                Spacer(minLength: 0)
+                Button("관련 파일만 정리…") { model.removeRelatedOnly(app) }
+                    .secondaryButton()
+                    .disabled((related?.value ?? []).allSatisfy { !model.relatedSelection.contains($0.id) })
+                Button("앱 제거…") { model.uninstall(app) }
+                    .destructiveButton()
+                    .disabled(!app.canUninstall || isRunning || model.bundleCandidates[app.id] == nil)
+                    .help("앱 번들과 선택한 관련 파일을 휴지통으로 이동합니다. 실행 전 확인 화면이 표시됩니다.")
             }
-            .background(.bar)
         }
         .candidateInspector($focused, candidates: related?.value ?? [])
     }

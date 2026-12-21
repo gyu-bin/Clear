@@ -3,12 +3,10 @@ import SwiftUI
 /// Type scale on the system font (SF Pro). Every number uses tabular digits so
 /// columns line up and values do not jitter while they change.
 enum ClearFont {
-    /// The one hero figure on a screen.
-    static let display = Font.system(size: 30, weight: .semibold).monospacedDigit()
     static let figure = Font.system(size: 20, weight: .semibold).monospacedDigit()
     static let figureSmall = Font.system(size: 15, weight: .semibold).monospacedDigit()
     static let pageTitle = Font.system(size: 20, weight: .semibold)
-    static let sectionTitle = Font.system(size: 13, weight: .semibold)
+    static let sectionTitle = Font.system(size: 14, weight: .semibold)
     static let headline = Font.system(size: 13, weight: .semibold)
     static let body = Font.system(size: 13)
     static let callout = Font.system(size: 12)
@@ -33,7 +31,7 @@ enum Space {
 enum Radius {
     static let s: CGFloat = 4
     static let m: CGFloat = 6
-    static let l: CGFloat = 10
+    static let l: CGFloat = 9
 }
 
 enum IconSize {
